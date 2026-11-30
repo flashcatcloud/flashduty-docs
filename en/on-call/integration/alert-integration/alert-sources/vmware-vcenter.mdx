@@ -1,0 +1,175 @@
+---
+title: "VMware vCenter alert integration"
+sidebarTitle: "VMware vCenter"
+description: "Receive VMware vCenter Server 6.x, 7.x, and 8.x alarm traps through the Flashduty SNMP gateway, grouped by alarm and target object and resolved when the alarm returns to normal."
+keywords: ["alert integration", "VMware", "vCenter", "vSphere", "SNMP trap", "vpxdAlarmInfo"]
+---
+
+VMware vCenter Server alarm actions can send SNMP traps, not HTTP webhooks. Deploy `flashduty-snmp-gateway` on your internal network to receive UDP traps and forward them over HTTPS to Flashduty On-call. Stateful alarms are grouped by vCenter instance, target object, and alarm name, and resolve automatically when the alarm returns to normal. vCenter Server 6.x, 7.x, and 8.x are supported.
+
+<div className="hide">
+
+## In Flashduty On-call
+
+Get an integration push URL in either of the two ways below.
+
+### Use a dedicated integration
+
+1. In the Flashduty console, select **Channels** and open a channel
+2. Select **Settings** → **Integrations** → **Dedicated integrations**, then select **Add integration**
+3. Select **VMware vCenter** and select **Save**
+4. Open the generated integration card and copy the **Push URL**
+
+### Use a shared integration
+
+1. In the Flashduty console, select **Integration Center → Alert Events**
+2. Select **VMware vCenter** and enter an integration name
+3. Configure the default route and select a channel; you can add more rules under **Routing** after creation
+4. Select **Save** and copy the generated **Push URL**
+
+</div>
+
+## Configure the gateway and vCenter
+
+<Steps>
+<Step title="Deploy the Flashduty SNMP gateway on an internal host">
+
+Prepare a Linux host that can receive UDP packets from vCenter and reach `api.flashcat.cloud:443` over HTTPS. Download the archive for your CPU architecture (`amd64` or `arm64`) and install the `systemd` service:
+
+```bash
+ARCH=amd64   # Change to arm64 on ARM64 hosts
+curl -fsSLO "https://static.flashcat.cloud/flashduty-snmp-gateway/v0.1.0/flashduty-snmp-gateway_0.1.0_linux_${ARCH}.tar.gz"
+curl -fsSLO "https://static.flashcat.cloud/flashduty-snmp-gateway/v0.1.0/sha256sums.txt"
+grep "linux_${ARCH}.tar.gz" sha256sums.txt | sha256sum -c -
+
+tar -xzf "flashduty-snmp-gateway_0.1.0_linux_${ARCH}.tar.gz"
+sudo install -m 0755 flashduty-snmp-gateway /usr/local/bin/flashduty-snmp-gateway
+sudo install -m 0644 flashduty-snmp-gateway.service /etc/systemd/system/flashduty-snmp-gateway.service
+```
+
+Create `/etc/flashduty/snmp-gateway.env` with `0600` permissions and choose a community string such as `vc-trap`:
+
+```bash
+sudo install -d -m 0755 /etc/flashduty
+sudo tee /etc/flashduty/snmp-gateway.env >/dev/null <<'EOF'
+SNMP_GATEWAY_LISTEN=0.0.0.0:162
+SNMP_GATEWAY_PUSH_URL='{integration_url}'
+SNMP_GATEWAY_COMMUNITY=vc-trap
+EOF
+sudo chmod 0600 /etc/flashduty/snmp-gateway.env
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now flashduty-snmp-gateway
+```
+
+Gateway options (available as flags and environment variables):
+
+| Environment variable / flag | Default | Description |
+| :--- | :--- | :--- |
+| `SNMP_GATEWAY_PUSH_URL` / `--push-url` | Required | Flashduty integration push URL `{integration_url}`; pass it through the `0600` environment file rather than `--push-url` so `integration_key` does not appear in process listings |
+| `SNMP_GATEWAY_LISTEN` / `--listen` | `0.0.0.0:162` | UDP listen address; the bundled `systemd` unit binds port 162 without root via `CAP_NET_BIND_SERVICE` |
+| `SNMP_GATEWAY_COMMUNITY` / `--community` | Empty (accept all) | Comma-separated allowlist of accepted SNMP community strings; the community string is never forwarded |
+| `SNMP_GATEWAY_QUEUE_SIZE` / `--queue-size` | `10000` | In-memory FIFO queue capacity; traps are delivered one at a time in order and retried for up to 10 minutes on network or 5xx errors |
+| `SNMP_GATEWAY_TIMEOUT` / `--timeout` | `10s` | Per-request HTTPS timeout |
+
+The gateway accepts SNMPv1 and SNMPv2c traps and does not support SNMPv3. Allow inbound `UDP 162` on the host firewall.
+
+</Step>
+
+<Step title="Configure SNMP receivers in vCenter Server">
+
+**Where**: vSphere Client › select the top-level **vCenter Server** instance › **Configure** › **Settings → General** › **Edit** › **SNMP receivers**
+
+| Field | Value |
+| :--- | :--- |
+| Primary Receiver URL | IP address or hostname of the `flashduty-snmp-gateway` host |
+| Enable receiver | Selected |
+| Receiver port | `162` (or the port configured in `SNMP_GATEWAY_LISTEN`) |
+| Community string | Same value as `SNMP_GATEWAY_COMMUNITY`, for example `vc-trap` |
+
+Select **Save**.
+
+<Warning>
+Configure alarm destinations under **SNMP receivers** in the vSphere Client rather than running `snmp.set` alone in the VCSA Appliance Shell. VCSA runs two separate SNMP agents: `vpxd` sends alarm traps as SNMPv1 to the vSphere Client receivers, whereas the Appliance Shell configures the OS-level agent, which does not forward vCenter alarm traps by default.
+</Warning>
+
+</Step>
+
+<Step title="Enable Send SNMP traps and reset rules on vCenter alarms">
+
+**Where**: vSphere Client › select an inventory object (such as vCenter Server) › **Configure** › **More → Alarm Definitions** › create or edit an alarm
+
+1. Turn on **Send SNMP traps** in the alarm trigger rules
+2. Enable both trigger transitions and recovery transitions (for example **Normal → Warning**, **Warning → Critical**, **Warning → Normal**, and **Critical → Normal**)
+3. If the alarm has **Reset rules** (stateful event alarms), turn on **Send SNMP traps** in the reset rules as well; otherwise vCenter sends no recovery trap when the alarm returns to green
+
+vCenter enforces a default 5-minute action throttling window per alarm, so rapid repeated transitions within 5 minutes may be suppressed.
+
+</Step>
+
+<Step title="Verify connectivity and the alert lifecycle">
+
+Send a vCenter diagnostic trap from the gateway host or any host with `net-snmp` installed to verify end-to-end delivery:
+
+```bash
+snmptrap -v 1 -c vc-trap 127.0.0.1 .1.3.6.1.4.1.6876.4.3 127.0.0.1 6 202 0
+```
+
+Flashduty opens an Info alert titled `VMware vCenter SNMP test notification` (vCenter also sends this `vpxdDiagnostic` trap on service startup); close it manually after confirming delivery. Next, make a real vCenter alarm trigger and return to normal, confirm that the same Flashduty alert updates and recovers, and check that the integration shows **Latest event time**.
+{/* console:
+The checklist item "Receive the first event" is then complete as well.
+*/}
+
+</Step>
+</Steps>
+
+## Alert Key and recovery
+
+Flashduty parses `vpxdAlarmInfo` (`.1.3.6.1.4.1.6876.4.3.0.203`) from `VMWARE-VC-EVENT-MIB`. Obsolete vCenter 4.x `vpxdAlarm` (`.201`) traps and unrelated SNMP traps are ignored.
+
+Because `vpxdAlarmInfo` carries neither an alarm definition ID nor a vSphere MoRef, Flashduty derives the Alert Key from four fields:
+
+- The vCenter UDP source IP observed by the gateway (`source`)
+- Target object type (`vmwVpxdTargetObjType`: `host`, `vm`, `other`, or `unknown`)
+- Target object name (`vmwVpxdTargetObj`)
+- Alarm name (the prefix before the first `" - "` on the first line of `vmwVpxdObjValue`: built-in alarms send their system name such as `alarm.VmCPUUsageAlarm`, and custom alarms send their display name)
+
+Changes to metric values, event timestamps, `vmwVpxdOldStatus`, or `vmwVpxdNewStatus` do not change the Alert Key. Keep these protocol limits in mind:
+
+- **Renamed inventory objects**: if a VM or host is renamed while an alarm is active, the recovery trap carries the new object name, so close the earlier alert manually
+- **Same name across datacenters**: two objects of the same type and name under one vCenter share an Alert Key when they trigger the same alarm
+- **Stateless alarms (one-shot)**: preconfigured stateless alarms (such as **Host connection failure** and **Health status changed**) send `Unset` status and never emit a recovery trap; each occurrence opens a separate alert, which you can close manually or expire with the channel [auto-resolve timeout](/en/on-call/channel/create-edit)
+- **vCenter 6.0 and 6.5 built-in host connection alarm**: **Host connection and power state** can emit inconsistent alarm-name prefixes across transitions in some 6.0 and 6.5 environments, preventing automatic recovery
+
+## Status and severity
+
+Recovery is determined from `vmwVpxdNewStatus` (case-insensitive), supporting both legacy color values and newer severity names:
+
+| vCenter `vmwVpxdNewStatus` | Flashduty status or severity |
+| :--- | :--- |
+| `Red`, `Critical`, `赤` | Critical (trigger) |
+| `Yellow`, `Warning` | Warning (trigger) |
+| `Green`, `Normal`, `緑` | Recovered |
+| `Gray`, `Grey`, `Unknown` | Info (trigger) |
+| `Unset` | Warning (stateless one-shot alert; does not auto-recover) |
+| Empty or unrecognized value | Warning (trigger; raw value preserved in the `new_status` label) |
+
+Each alert includes these labels:
+
+| Label | Source |
+| :--- | :--- |
+| `check` | Alarm name extracted from `vmwVpxdObjValue` |
+| `resource` | `vmwVpxdTargetObj` (host name, VM name, or `Datacenters`) |
+| `vcenter` | Source IP address of the vCenter sender |
+| `target_type` | `host`, `vm`, `other`, or `unknown` |
+| `old_status`, `new_status` | Raw `vmwVpxdOldStatus` and `vmwVpxdNewStatus` values |
+| `snmp_version` | `1` or `2c` |
+
+## Troubleshooting
+
+- **The gateway receives no traps**: check `sudo journalctl -u flashduty-snmp-gateway -f`, verify that `UDP 162` is open on the host firewall, and confirm that the receiver and community string are enabled under **SNMP receivers** in the vSphere Client (not only in the Appliance Shell)
+- **Gateway logs show `rejected` with status 400**: verify that `SNMP_GATEWAY_PUSH_URL` is the complete **VMware vCenter** push URL including `integration_key`
+- **Alerts do not recover**: confirm that recovery transitions are enabled on the alarm action, that **Send SNMP traps** is also enabled under **Reset rules** for stateful event alarms, and that the alarm is not stateless (`new_status=Unset`)
+- **Rapid consecutive transitions are missing**: wait out vCenter's default 5-minute alarm action throttling window before retesting
+
+For vendor details, see Broadcom's [Using SNMP Traps with vCenter Server](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-monitoring-and-performance/snmp-and-vsphere/using-snmp-traps-with-vcenter-server.html).
