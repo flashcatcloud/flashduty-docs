@@ -13,8 +13,8 @@ Each automation is a **rule**. A rule carries at least one trigger:
 
 - **Schedule (cron)**: set the cadence with a 4-field or 5-field cron expression (for example, every Monday morning or every day at 09:15); it runs automatically when the time comes.
 - **Call via API**: generate a trigger URL with a Bearer token. An external system triggers the rule on demand with a `POST` and passes the context for the run in the request body.
-- **On-call incident trigger**: select the On-call channels and severities to watch, then start a diagnostic run when a matching incident appears.
-- **War room created**: select the channels and severities to watch, then start a diagnostic run when a matching incident gets a war room. This run's session lives in the war room's IM group chat, not in the console.
+- **On-call incident trigger**: select the On-call channels to watch and set incident conditions, then start a diagnostic run when a matching incident appears.
+- **War room created**: select the channels to watch and set incident conditions, then start a diagnostic run when a matching incident gets a war room. This run's session lives in the war room's IM group chat, not in the console.
 - **Repository event**: connect a source-control repository (GitHub / GitLab / Gitee), pick events and actions and add filters, then start a run when a matching event happens in that repository (a pull request opened or merged, a release published, an issue opened, and so on). It fits cases like "whenever work merged just now turns out to be the cause, have the agent take a first look".
 
 When to use it: hand recurring routine inspections (such as a daily health check) and periodic insight / post-mortem reports to AI SRE to run automatically. Or wire AI SRE into your existing pipeline, change system, or On-call incident flow so an event kicks off a diagnosis.
@@ -182,17 +182,17 @@ A rule can enable **both** "Schedule" and "Call via API" at the same time: it ru
 
 ### On-call incident trigger
 
-Add the **On-call incident** trigger when you want AI SRE to start automatically from On-call incidents. Only incidents matching the selected channels and severities start a run.
+Add the **On-call incident** trigger when you want AI SRE to start automatically from On-call incidents. Only incidents in the selected channels that match the incident conditions start a run.
 
 <Steps>
   <Step title="Add the trigger">
-    Click the **On-call incident** card in "Triggers". The form expands channel and severity conditions.
+    Click the **On-call incident** card in "Triggers". The form expands the channel and incident condition settings.
   </Step>
   <Step title="Select channels">
     Select the On-call channels to watch in the **Channel** dropdown. Personal-scope rules can select visible account channels; team-scope rules narrow the channel list to the selected team.
   </Step>
-  <Step title="Select severities">
-    Select one or more severities from `Critical`, `Warning`, and `Info`. When this trigger is enabled, at least one channel and one severity are required.
+  <Step title="Set incident conditions">
+    In **Incident conditions**, set which incidents match; see [Incident conditions](#incident-conditions) below. With no conditions, every incident in the selected channels triggers a run. When this trigger is enabled, at least one channel is required.
   </Step>
   <Step title="Set similar-incident merging">
     **Merge similar incidents into one analysis** is on by default. If a new incident is similar enough to one that is already being analyzed, it joins that analysis instead of starting its own session. With it off, every incident is analysed separately. See [Merging similar incidents into one analysis](#merging-similar-incidents-into-one-analysis) for the rules.
@@ -205,7 +205,7 @@ If you create or update a rule through the API, use these fields:
 |---|---|---|
 | `oncall_incident_trigger_enabled` | boolean | Whether the On-call incident trigger is enabled. |
 | `oncall_incident_channel_ids` | int64[] | On-call channel IDs to watch. Creating or enabling this trigger requires at least one valid ID. |
-| `oncall_incident_severities` | string[] | Incident severities to watch. Supported values are `Critical`, `Warning`, and `Info`; creating or enabling this trigger requires at least one value. |
+| `oncall_incident_filters` | object[][] | Incident conditions; see [Incident conditions](#incident-conditions) below for the format. Empty, `null`, or omitted matches every incident in the selected channels. On update, omit it or send `null` to keep the stored conditions, or send `[]` to clear them. |
 | `oncall_incident_merge_similar` | boolean | Whether **Merge similar incidents into one analysis** is on. On by default; omitting this field is treated as on. |
 
 When a matching event arrives, the system creates a run with `trigger_kind: "oncall_incident"` and passes event context such as `incident_id`, `channel_id`, and `severity` into the session. The same incident — the same trigger and the same `incident_id` — always reuses the same run, avoiding duplicate hidden sessions for one incident. When the switch is on, a **different** incident that is similar enough to one under analysis also joins that run instead of starting its own session. See "Merging similar incidents into one analysis" below.
@@ -235,17 +235,17 @@ The similarity comparison requires the account's AIOps capability and a Pro or h
 
 ### War room created
 
-Add the **War room created** trigger when you want AI SRE in the room as soon as an incident gets a war room. Only war-room creation events matching the selected channels and severities start a run.
+Add the **War room created** trigger when you want AI SRE in the room as soon as an incident gets a war room. A run starts only when an incident in the selected channels that matches the incident conditions gets a war room.
 
 <Steps>
   <Step title="Add the trigger">
-    Click the **War room created** card in "Triggers". The form expands channel and severity conditions; severity is preselected as `Critical`.
+    Click the **War room created** card in "Triggers". The form expands the channel and incident condition settings; the conditions default to "Severity matches Critical".
   </Step>
   <Step title="Select channels">
     Select the channels to watch in the **Channel** dropdown. Personal-scope rules can select visible account channels; team-scope rules narrow the channel list to the selected team. When this trigger is enabled, at least one channel is required.
   </Step>
-  <Step title="Select severities">
-    Select one or more severities from `Critical`, `Warning`, and `Info`. When this trigger is enabled, at least one severity is required.
+  <Step title="Set incident conditions">
+    In **Incident conditions**, set which incidents match; see [Incident conditions](#incident-conditions) below. With no conditions, every incident in the selected channels triggers a run.
   </Step>
 </Steps>
 
@@ -259,13 +259,49 @@ If you create or update a rule through the API, use these fields:
 |---|---|---|
 | `war_room_trigger_enabled` | boolean | Whether the war-room-created trigger is enabled. |
 | `war_room_channel_ids` | int64[] | Channel IDs to watch. Creating or enabling this trigger requires at least one valid ID. |
-| `war_room_severities` | string[] | Severities to watch. Supported values are `Critical`, `Warning`, and `Info`; creating or enabling this trigger requires at least one value. |
+| `war_room_filters` | object[][] | Incident conditions, in the same format as `oncall_incident_filters`. Empty, `null`, or omitted matches every incident in the selected channels. On update, omit it or send `null` to keep the stored conditions, or send `[]` to clear them. |
 
 When a matching war room is created, the system creates a run with `trigger_kind: "war_room_created"` and passes context such as `incident_id`, `channel_id`, and `severity` into the session. This run does not open a new console session: it runs an analysis directly in the war-room group, and the conclusion is posted back into that group. Under one trigger, a single incident starts only one run — a repeated event does not open a second session.
 
 **Environment**: this trigger does not use the rule's **Environment** — an analysis in the war room uses the execution environment already chosen for that group. When the war room is a rule's only trigger, the form hides the environment picker and only says "Analysis in the war room uses the execution environment already chosen for that group. This rule does not pick one." When the rule also enables the schedule / API / incident triggers, the picker stays and shows "Schedule, API, and incident triggers use the execution environment chosen here. The war room trigger uses the group's execution environment and does not change that choice."
 
-The preset template **War room initial analysis** (template key `war_room_initial_analysis`, category **Incident Response**) prefills this trigger and the `Critical` severity; the channels are not prefilled, so you pick them yourself.
+The preset template **War room initial analysis** (template key `war_room_initial_analysis`, category **Incident Response**) prefills this trigger and the condition "Severity matches Critical"; the channels are not prefilled, so you pick them yourself.
+
+<span id="incident-conditions"></span>
+### Incident conditions
+
+The On-call incident and War room created triggers filter incidents with the same **Incident conditions**, written the same way as a channel's silence rule conditions:
+
+- Each row is a field, a match type, and values. The field can be the title, description, severity, or a label; the match type is **matches** or **does not match**.
+- Rows in one group are joined by "and": all of them must match.
+- Select **New condition group** to add another group. Groups are joined by "or": any one group is enough.
+- With no conditions, every incident in the selected channels triggers a run.
+
+Through the API, the conditions are a two-level array: each outer item is a group, and each inner item is one condition.
+
+| Field | Type | Notes |
+|---|---|---|
+| `key` | string | Incident field to match: `title`, `description`, `severity`, or `labels.<name>` (for example `labels.service`). `severity` values are `Critical`, `Warning`, and `Info`. |
+| `oper` | string | `IN` means matches; `NOTIN` means does not match. When the incident has no value for the field, `IN` does not match and `NOTIN` matches. |
+| `vals` | string[] | Values to compare, at least one; matching any of them counts as a match. Exact values, `*` / `?` wildcards, and `/regex/` are supported. |
+
+For example, these conditions match incidents whose severity is Critical and whose `service` label starts with `pay-`, or whose title does not contain `drill`:
+
+```json
+[
+  [
+    {"key": "severity", "oper": "IN", "vals": ["Critical"]},
+    {"key": "labels.service", "oper": "IN", "vals": ["pay-*"]}
+  ],
+  [
+    {"key": "title", "oper": "NOTIN", "vals": ["*drill*"]}
+  ]
+]
+```
+
+<Note>
+Sending `oncall_incident_severities` or `war_room_severities` as an array returns `400`; `null` is not an array and is treated like omitting the field. To filter by severity, use a condition instead, for example `[[{"key": "severity", "oper": "IN", "vals": ["Critical"]}]]`.
+</Note>
 
 <span id="rum-issue-alert-trigger"></span>
 
