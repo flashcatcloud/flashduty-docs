@@ -299,6 +299,7 @@ export const docMap = {
   Suricata: `${alertBase}/suricata.mdx`,
   IbmQradar: `${alertBase}/ibm-qradar.mdx`,
   Opnsense: `${alertBase}/opnsense.mdx`,
+  VmwareVcenter: `${alertBase}/vmware-vcenter.mdx`,
 
   CustomChange: `${integrationBase}/change-integration/custom-event.mdx`,
   HerokuChange: `${integrationBase}/change-integration/heroku.mdx`,
