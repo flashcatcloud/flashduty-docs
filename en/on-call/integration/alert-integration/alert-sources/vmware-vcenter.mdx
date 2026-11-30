@@ -1,11 +1,11 @@
 ---
 title: "VMware vCenter alert integration"
 sidebarTitle: "VMware vCenter"
-description: "Receive VMware vCenter Server 6.x, 7.x, and 8.x alarm traps through the Flashduty SNMP gateway, grouped by alarm and target object and resolved when the alarm returns to normal."
-keywords: ["alert integration", "VMware", "vCenter", "vSphere", "SNMP trap", "vpxdAlarmInfo"]
+description: "Receive VMware vCenter Server 6.x, 7.x, and 8.x alarm traps through flashduty-vmware-snmp, grouped by alarm and target object and resolved when the alarm returns to normal."
+keywords: ["alert integration", "VMware", "vCenter", "vSphere", "SNMP trap", "vpxdAlarmInfo", "flashduty-vmware-snmp"]
 ---
 
-VMware vCenter Server alarm actions can send SNMP traps, not HTTP webhooks. Deploy `flashduty-snmp-gateway` on your internal network to receive UDP traps and forward them over HTTPS to Flashduty On-call. Stateful alarms are grouped by vCenter instance, target object, and alarm name, and resolve automatically when the alarm returns to normal. vCenter Server 6.x, 7.x, and 8.x are supported.
+VMware vCenter Server alarm actions can send SNMP traps, not HTTP webhooks. Deploy `flashduty-vmware-snmp` on an internal Linux or Windows host to receive UDP traps and forward them over HTTPS to Flashduty On-call. Stateful alarms are grouped by vCenter instance, target object, and alarm name, and resolve automatically when the alarm returns to normal. vCenter Server 6.x, 7.x, and 8.x are supported.
 
 <div className="hide">
 
@@ -29,50 +29,107 @@ Get an integration push URL in either of the two ways below.
 
 </div>
 
-## Configure the gateway and vCenter
+## Configure the forwarder and vCenter
 
 <Steps>
-<Step title="Deploy the Flashduty SNMP gateway on an internal host">
+<Step title="Deploy flashduty-vmware-snmp on an internal host">
 
-Prepare a Linux host that can receive UDP packets from vCenter and reach `api.flashcat.cloud:443` over HTTPS. Download the archive for your CPU architecture (`amd64` or `arm64`) and install the `systemd` service:
+Prepare a Linux or Windows (64-bit or 32-bit) host that can receive UDP packets from vCenter and reach `api.flashcat.cloud:443` over HTTPS:
+
+<Tabs>
+<Tab title="Linux (amd64 / arm64)">
+
+Download the archive for your CPU architecture and install the `systemd` service:
 
 ```bash
 ARCH=amd64   # Change to arm64 on ARM64 hosts
-curl -fsSLO "https://static.flashcat.cloud/flashduty-snmp-gateway/v0.1.0/flashduty-snmp-gateway_0.1.0_linux_${ARCH}.tar.gz"
-curl -fsSLO "https://static.flashcat.cloud/flashduty-snmp-gateway/v0.1.0/sha256sums.txt"
+curl -fsSLO "https://static.flashcat.cloud/flashduty-vmware-snmp/v0.1.0/flashduty-vmware-snmp_0.1.0_linux_${ARCH}.tar.gz"
+curl -fsSLO "https://static.flashcat.cloud/flashduty-vmware-snmp/v0.1.0/sha256sums.txt"
 grep "linux_${ARCH}.tar.gz" sha256sums.txt | sha256sum -c -
 
-tar -xzf "flashduty-snmp-gateway_0.1.0_linux_${ARCH}.tar.gz"
-sudo install -m 0755 flashduty-snmp-gateway /usr/local/bin/flashduty-snmp-gateway
-sudo install -m 0644 flashduty-snmp-gateway.service /etc/systemd/system/flashduty-snmp-gateway.service
+tar -xzf "flashduty-vmware-snmp_0.1.0_linux_${ARCH}.tar.gz"
+sudo install -m 0755 flashduty-vmware-snmp /usr/local/bin/flashduty-vmware-snmp
+sudo install -m 0644 flashduty-vmware-snmp.service /etc/systemd/system/flashduty-vmware-snmp.service
 ```
 
-Create `/etc/flashduty/snmp-gateway.env` with `0600` permissions and choose a community string such as `vc-trap`:
+Create `/etc/flashduty/vmware-snmp.env` with `0600` permissions (choose a community string such as `vc-trap`) and start the service:
 
 ```bash
 sudo install -d -m 0755 /etc/flashduty
-sudo tee /etc/flashduty/snmp-gateway.env >/dev/null <<'EOF'
-SNMP_GATEWAY_LISTEN=0.0.0.0:162
-SNMP_GATEWAY_PUSH_URL='{integration_url}'
-SNMP_GATEWAY_COMMUNITY=vc-trap
+sudo tee /etc/flashduty/vmware-snmp.env >/dev/null <<'EOF'
+VMWARE_SNMP_LISTEN=0.0.0.0:162
+VMWARE_SNMP_PUSH_URL='{integration_url}'
+VMWARE_SNMP_COMMUNITY=vc-trap
 EOF
-sudo chmod 0600 /etc/flashduty/snmp-gateway.env
+sudo chmod 0600 /etc/flashduty/vmware-snmp.env
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now flashduty-snmp-gateway
+sudo systemctl enable --now flashduty-vmware-snmp
 ```
 
-Gateway options (available as flags and environment variables):
+</Tab>
+<Tab title="Windows (64-bit / 32-bit)">
+
+Open PowerShell **as Administrator**, detect 64-bit (`amd64`) or 32-bit (`386`) Windows automatically, verify the SHA-256 checksum, and extract to `C:\Program Files\Flashduty`:
+
+```powershell
+$Arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
+$Zip  = "flashduty-vmware-snmp_0.1.0_windows_$Arch.zip"
+$Base = "https://static.flashcat.cloud/flashduty-vmware-snmp/v0.1.0"
+
+Invoke-WebRequest -Uri "$Base/$Zip" -OutFile $Zip
+Invoke-WebRequest -Uri "$Base/sha256sums.txt" -OutFile sha256sums.txt
+$Expected = ((Select-String -Path sha256sums.txt -Pattern "windows_$Arch\.zip").Line -split '\s+')[0]
+if ((Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower() -ne $Expected.ToLower()) {
+  throw "SHA256 mismatch"
+}
+
+New-Item -ItemType Directory -Force -Path "C:\Program Files\Flashduty", "C:\ProgramData\Flashduty" | Out-Null
+Expand-Archive -Path $Zip -DestinationPath "C:\Program Files\Flashduty" -Force
+```
+
+Write `C:\ProgramData\Flashduty\vmware-snmp.env`, restrict file ACLs to `SYSTEM` and `Administrators`, allow inbound `UDP 162`, and register the Windows service:
+
+```powershell
+@"
+VMWARE_SNMP_LISTEN=0.0.0.0:162
+VMWARE_SNMP_PUSH_URL='{integration_url}'
+VMWARE_SNMP_COMMUNITY=vc-trap
+VMWARE_SNMP_LOG_FILE=C:\ProgramData\Flashduty\vmware-snmp.log
+"@ | Set-Content -Encoding UTF8 "C:\ProgramData\Flashduty\vmware-snmp.env"
+
+icacls "C:\ProgramData\Flashduty\vmware-snmp.env" /inheritance:r /grant:r "SYSTEM:(R)" "Administrators:(F)"
+
+# Stop the built-in Windows SNMP Trap service if it is holding UDP 162
+if (Get-Service SNMPTRAP -ErrorAction SilentlyContinue) {
+  Stop-Service SNMPTRAP -Force
+  Set-Service SNMPTRAP -StartupType Disabled
+}
+
+New-NetFirewallRule -DisplayName "Flashduty VMware SNMP" -Direction Inbound -Protocol UDP -LocalPort 162 -Action Allow
+
+New-Service -Name FlashdutyVMwareSNMP -DisplayName "Flashduty VMware SNMP" -BinaryPathName '"C:\Program Files\Flashduty\flashduty-vmware-snmp.exe" --env-file "C:\ProgramData\Flashduty\vmware-snmp.env"' -StartupType Automatic
+sc.exe failure FlashdutyVMwareSNMP reset= 86400 actions= restart/3000/restart/3000/restart/3000
+Start-Service FlashdutyVMwareSNMP
+```
+
+</Tab>
+</Tabs>
+
+Forwarder options (available via environment variables, `--env-file`, and CLI flags):
 
 | Environment variable / flag | Default | Description |
 | :--- | :--- | :--- |
-| `SNMP_GATEWAY_PUSH_URL` / `--push-url` | Required | Flashduty integration push URL `{integration_url}`; pass it through the `0600` environment file rather than `--push-url` so `integration_key` does not appear in process listings |
-| `SNMP_GATEWAY_LISTEN` / `--listen` | `0.0.0.0:162` | UDP listen address; the bundled `systemd` unit binds port 162 without root via `CAP_NET_BIND_SERVICE` |
-| `SNMP_GATEWAY_COMMUNITY` / `--community` | Empty (accept all) | Comma-separated allowlist of accepted SNMP community strings; the community string is never forwarded |
-| `SNMP_GATEWAY_QUEUE_SIZE` / `--queue-size` | `10000` | In-memory FIFO queue capacity; traps are delivered one at a time in order and retried for up to 10 minutes on network or 5xx errors |
-| `SNMP_GATEWAY_TIMEOUT` / `--timeout` | `10s` | Per-request HTTPS timeout |
+| `VMWARE_SNMP_PUSH_URL` / `--push-url` | Required | Flashduty integration push URL `{integration_url}`; pass it through a restricted `.env` file rather than `--push-url` so `integration_key` does not appear in process listings |
+| `VMWARE_SNMP_LISTEN` / `--listen` | `0.0.0.0:162` | UDP listen address; the Linux `systemd` unit binds port 162 without root via `CAP_NET_BIND_SERVICE` |
+| `VMWARE_SNMP_COMMUNITY` / `--community` | Empty (accept all) | Comma-separated allowlist of accepted SNMP community strings; the community string is never forwarded |
+| `VMWARE_SNMP_QUEUE_SIZE` / `--queue-size` | `10000` | In-memory FIFO queue capacity; traps are delivered one at a time in order and retried for up to 10 minutes on network or 5xx errors |
+| `VMWARE_SNMP_TIMEOUT` / `--timeout` | `10s` | Per-request HTTPS timeout |
+| `VMWARE_SNMP_LOG_FILE` / `--log-file` | Standard output | JSON log file path (recommended when running as a Windows service) |
+| `--env-file` | Empty | Path to a `KEY=VALUE` configuration file |
+| `--send-test` | `false` | Send one vCenter diagnostic SNMPv1 trap to `--listen` and exit |
 
-The gateway accepts SNMPv1 and SNMPv2c traps and does not support SNMPv3. Allow inbound `UDP 162` on the host firewall.
+`flashduty-vmware-snmp` accepts SNMPv1 and SNMPv2c traps and does not support SNMPv3. Allow inbound `UDP 162` on the host firewall.
 
 </Step>
 
@@ -82,10 +139,10 @@ The gateway accepts SNMPv1 and SNMPv2c traps and does not support SNMPv3. Allow 
 
 | Field | Value |
 | :--- | :--- |
-| Primary Receiver URL | IP address or hostname of the `flashduty-snmp-gateway` host |
+| Primary Receiver URL | IP address or hostname of the `flashduty-vmware-snmp` host |
 | Enable receiver | Selected |
-| Receiver port | `162` (or the port configured in `SNMP_GATEWAY_LISTEN`) |
-| Community string | Same value as `SNMP_GATEWAY_COMMUNITY`, for example `vc-trap` |
+| Receiver port | `162` (or the port configured in `VMWARE_SNMP_LISTEN`) |
+| Community string | Same value as `VMWARE_SNMP_COMMUNITY`, for example `vc-trap` |
 
 Select **Save**.
 
@@ -109,11 +166,24 @@ vCenter enforces a default 5-minute action throttling window per alarm, so rapid
 
 <Step title="Verify connectivity and the alert lifecycle">
 
-Send a vCenter diagnostic trap from the gateway host or any host with `net-snmp` installed to verify end-to-end delivery:
+Run the built-in test command on the forwarder host to send a vCenter diagnostic trap to the local listener and verify end-to-end delivery:
+
+<Tabs>
+<Tab title="Linux">
 
 ```bash
-snmptrap -v 1 -c vc-trap 127.0.0.1 .1.3.6.1.4.1.6876.4.3 127.0.0.1 6 202 0
+sudo /usr/local/bin/flashduty-vmware-snmp --env-file /etc/flashduty/vmware-snmp.env --send-test
 ```
+
+</Tab>
+<Tab title="Windows">
+
+```powershell
+& "C:\Program Files\Flashduty\flashduty-vmware-snmp.exe" --env-file "C:\ProgramData\Flashduty\vmware-snmp.env" --send-test
+```
+
+</Tab>
+</Tabs>
 
 Flashduty opens an Info alert titled `VMware vCenter SNMP test notification` (vCenter also sends this `vpxdDiagnostic` trap on service startup); close it manually after confirming delivery. Next, make a real vCenter alarm trigger and return to normal, confirm that the same Flashduty alert updates and recovers, and check that the integration shows **Latest event time**.
 {/* console:
@@ -129,7 +199,7 @@ Flashduty parses `vpxdAlarmInfo` (`.1.3.6.1.4.1.6876.4.3.0.203`) from `VMWARE-VC
 
 Because `vpxdAlarmInfo` carries neither an alarm definition ID nor a vSphere MoRef, Flashduty derives the Alert Key from four fields:
 
-- The vCenter UDP source IP observed by the gateway (`source`)
+- The vCenter UDP source IP observed by the forwarder (`source`)
 - Target object type (`vmwVpxdTargetObjType`: `host`, `vm`, `other`, or `unknown`)
 - Target object name (`vmwVpxdTargetObj`)
 - Alarm name (the prefix before the first `" - "` on the first line of `vmwVpxdObjValue`: built-in alarms send their system name such as `alarm.VmCPUUsageAlarm`, and custom alarms send their display name)
@@ -167,8 +237,8 @@ Each alert includes these labels:
 
 ## Troubleshooting
 
-- **The gateway receives no traps**: check `sudo journalctl -u flashduty-snmp-gateway -f`, verify that `UDP 162` is open on the host firewall, and confirm that the receiver and community string are enabled under **SNMP receivers** in the vSphere Client (not only in the Appliance Shell)
-- **Gateway logs show `rejected` with status 400**: verify that `SNMP_GATEWAY_PUSH_URL` is the complete **VMware vCenter** push URL including `integration_key`
+- **No traps arrive**: on Linux check `sudo journalctl -u flashduty-vmware-snmp -f`; on Windows inspect `C:\ProgramData\Flashduty\vmware-snmp.log` and confirm `Get-Service FlashdutyVMwareSNMP` is `Running` (and that the built-in Windows `SNMPTRAP` service is not holding `UDP 162`). Verify `UDP 162` is open on the host firewall and that the receiver and community string are enabled under **SNMP receivers** in the vSphere Client (not only in the Appliance Shell)
+- **Logs show `rejected` with status 400**: verify that `VMWARE_SNMP_PUSH_URL` is the complete **VMware vCenter** push URL including `integration_key`
 - **Alerts do not recover**: confirm that recovery transitions are enabled on the alarm action, that **Send SNMP traps** is also enabled under **Reset rules** for stateful event alarms, and that the alarm is not stateless (`new_status=Unset`)
 - **Rapid consecutive transitions are missing**: wait out vCenter's default 5-minute alarm action throttling window before retesting
 
