@@ -301,6 +301,8 @@ export const docMap = {
   Peekaping: `${alertBase}/peekaping.mdx`,
   DependencyTrack: `${alertBase}/dependency-track.mdx`,
 
+  VmwareVcenter: `${alertBase}/vmware-vcenter.mdx`,
+
   CustomChange: `${integrationBase}/change-integration/custom-event.mdx`,
   HerokuChange: `${integrationBase}/change-integration/heroku.mdx`,
   TeamcityChange: `${integrationBase}/change-integration/teamcity.mdx`,
