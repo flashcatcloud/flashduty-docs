@@ -15,6 +15,7 @@ Build output is written to `dist/` and should not be committed.
 cd integration-docs
 npm run build
 npm run check
+npm run check:resources
 ```
 
 ## Authoring conventions
@@ -22,6 +23,7 @@ npm run check
 The console reads these from the built Markdown; `npm run check` enforces them.
 
 - **Steps.** `<Step title="X">` becomes `### 步骤 N：X` (zh) or `### Step N: X` (en), numbered across the whole page. Hand-written `步骤 N` / `Step N` headings and bold `**步骤 N：X**` labels are rewritten to the same form when they number 1..N in order. Pages that repeat numbers (one flow per deployment type) are left as written. `<Tab>` titles become plain `### <title>`, or `#### <title>` when the tab sits inside a step.
+- **Images and file links.** Private deployments without internet access download every image, and every link to a file on the hosts below, into the console when it is built. Images must use one of these hosts, and each image and file link must be reachable, or that console build fails: `download.flashcat.cloud`, `docs-cdn.flashcat.cloud`, `fcpub-1301667576.cos.ap-nanjing.myqcloud.com`, `static.flashcat.cloud`, `flashduty-public.oss-cn-beijing.aliyuncs.com`. `npm run check:resources` checks both, and the workflow runs it on every pull request.
 - **Placeholders in code blocks.** Write `{integration_url}` for the full push URL (including the key) and `{integration_key}` for the key alone; use `{api_host}` when a page must show the URL format. Do not write the push URL out against `api.flashcat.cloud` or use spellings such as `<push URL>`, `<集成密钥>` or `YOUR_INTEGRATION_KEY`.
 
 ## Release
@@ -31,9 +33,10 @@ The console reads these docs from two places, and each needs its own release:
 | Console build | Where the docs come from | How they update |
 |---|---|---|
 | SaaS (production and test) | `window.FlashDocsZh` / `window.FlashDocsEn`, loaded at page start from `https://docs-cdn.flashcat.cloud/docs/{zh,en}.js` (test: `/test/docs/`) | Automatically, by GitHub Actions |
-| On-premises (`saas-onpremises` build mode, no CDN script) | The `@flashcatcloud/flashduty-docs` npm package, bundled into the console at build time | Manually: publish a new npm version, then bump the console dependency |
+| On-premises without internet access | `https://docs-cdn.flashcat.cloud/test/docs/{zh,en}.js`, downloaded with its images and file links when the console is built | At the next console build after the docs reach `test` |
+| On-premises with internet access | The `@flashcatcloud/flashduty-docs` npm package, bundled into the console at build time | Manually: publish a new npm version, then bump the console dependency |
 
-The console prefers the CDN object and uses the npm package only when the CDN object is missing, which is always the case on-premises. A doc change therefore reaches SaaS as soon as the CDN updates, but reaches on-premises customers only after a new npm version is published and the console is rebuilt with it.
+The SaaS console prefers the CDN object and uses the npm package only when the CDN object is missing, which is always the case on-premises. A doc change therefore reaches SaaS as soon as the CDN updates, but reaches on-premises builds with internet access only after a new npm version is published and the console is rebuilt with it.
 
 ### SaaS: CDN (automatic)
 
