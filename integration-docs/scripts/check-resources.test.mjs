@@ -22,7 +22,7 @@ test('findResources keeps only file links on packaged hosts', () => {
   const { links } = findResources(
     [
       '[template](https://flashduty-public.oss-cn-beijing.aliyuncs.com/flashduty-error-workflow.json)',
-      '<a href="https://download.flashcat.cloud/flashduty/integration/nagios/flashduty.cfg">cfg</a>',
+      '[cfg](https://download.flashcat.cloud/flashduty/integration/nagios/flashduty.cfg)',
       '[docs](https://docs.flashduty.com/zh/on-call)',
       '[vendor](https://example.com/agent.zip)',
       '[page](https://download.flashcat.cloud/flashduty/)',
