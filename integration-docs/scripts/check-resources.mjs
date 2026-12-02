@@ -31,7 +31,8 @@ export function findResources(markdown) {
     ...[...text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map((match) => match[1]),
     ...[...text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]),
   ];
-  const links = [...text.matchAll(/(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map((match) => match[1]).filter(isFileLink);
+  // Every inline destination, so a link that wraps an image (`[![icon](a.png)](b.zip)`) yields both URLs.
+  const links = [...text.matchAll(/\]\(\s*<?([^)\s>]+)/g)].map((match) => match[1]).filter(isFileLink);
   return { images, links };
 }
 
@@ -46,21 +47,50 @@ export function imageOriginError(url) {
   return `must be an https URL on ${[...RESOURCE_HOSTS].join(', ')}`;
 }
 
+const MAX_BYTES = 10 * 1024 * 1024;
+
+// Same limits as the console packaging: redirects must stay on the listed hosts and the body must fit in 10 MiB.
+async function fetchOnce(url, expectImage) {
+  const signal = AbortSignal.timeout(20_000);
+  let current = new URL(url);
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    const response = await fetch(current, {
+      redirect: 'manual',
+      signal,
+      // The CDNs reject hotlinked requests that carry no console referrer.
+      headers: { Referer: 'https://console.flashcat.cloud/' },
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      current = new URL(response.headers.get('location') || '', current);
+      if (current.protocol !== 'https:' || !RESOURCE_HOSTS.has(current.hostname)) {
+        return `redirects to ${current.origin}, which is not a packaged host`;
+      }
+      continue;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return `HTTP ${response.status}`;
+    }
+    if (expectImage && !(response.headers.get('content-type') || '').startsWith('image/')) {
+      await response.body?.cancel();
+      return `content-type ${response.headers.get('content-type') || 'missing'}`;
+    }
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > MAX_BYTES) return 'is larger than 10 MiB';
+    }
+    return '';
+  }
+  return 'too many redirects';
+}
+
 async function fetchError(url, expectImage) {
   let lastError = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await fetch(url, {
-        signal: AbortSignal.timeout(20_000),
-        // The CDNs reject hotlinked requests that carry no console referrer.
-        headers: { Referer: 'https://console.flashcat.cloud/' },
-      });
-      await response.body?.cancel();
-      if (!response.ok) return `HTTP ${response.status}`;
-      if (expectImage && !(response.headers.get('content-type') || '').startsWith('image/')) {
-        return `content-type ${response.headers.get('content-type') || 'missing'}`;
-      }
-      return '';
+      return await fetchOnce(url, expectImage);
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }

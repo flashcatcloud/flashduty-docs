@@ -34,6 +34,14 @@ test('findResources keeps only file links on packaged hosts', () => {
   ]);
 });
 
+test('findResources checks the file behind a linked image', () => {
+  const { images, links } = findResources(
+    '[![icon](https://download.flashcat.cloud/icon.png)](https://flashduty-public.oss-cn-beijing.aliyuncs.com/app.zip)',
+  );
+  assert.deepEqual(images, ['https://download.flashcat.cloud/icon.png']);
+  assert.ok(links.includes('https://flashduty-public.oss-cn-beijing.aliyuncs.com/app.zip'));
+});
+
 test('imageOriginError rejects images that private deployments cannot package', () => {
   assert.equal(imageOriginError('https://download.flashcat.cloud/a.png'), '');
   assert.match(imageOriginError('https://example.com/a.png'), /must be an https URL/);
