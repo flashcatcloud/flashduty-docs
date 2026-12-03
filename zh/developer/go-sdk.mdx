@@ -94,7 +94,7 @@ func main() {
 
 ## 创建客户端
 
-`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。
+`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。文件上传对这个超时的用法不同：它是「多久没有进展」的上限，不是整次上传的总时长（见下方 `WithTimeout`）。
 
 ```go
 client, err := flashduty.NewClient("YOUR_APP_KEY",
@@ -112,7 +112,7 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 | Option | 说明 |
 |--------|------|
 | `WithBaseURL(raw string)` | 覆盖 API 基础地址（默认 `https://api.flashcat.cloud`）。私有化部署用它指向自有网关；地址可带路径前缀（如 `https://gateway.example.com/api`，请求会打到 `/api/<endpoint>`，结尾带不带 `/` 均可）；非法 URL 会在 `NewClient` 阶段报错 |
-| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时 |
+| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时（默认 30 秒）。文件上传（`Sessions.UploadAttachment`、`Skills.WriteUpload`、`AlertEnrichment.MappingDataWriteUpload`）把它当作**无进展上限**：连续 `d` 没有读到数据，或正文发完后 `d` 内等不到响应，才判定失败；上传总时长不受限。传 `0` 表示不设上限 |
 | `WithUserAgent(ua string)` | 设置每个请求携带的 `User-Agent` 头 |
 | `WithHTTPClient(hc *http.Client)` | 替换底层 `*http.Client`；传入 `nil` 时忽略 |
 | `WithTransport(rt http.RoundTripper)` | 设置自定义 `http.RoundTripper`，是接入重试、缓存、链路追踪、限流等中间件的惯用切入点；传入 `nil` 时忽略 |
@@ -354,6 +354,26 @@ out, _, err := client.DataSources.ToolsInvoke(ctx, req)
 
 `UpdateChangeRequest.ChangeStatus` 只能设为当前状态或其允许流转到的状态，其余取值会被拒绝——合法值来自 `Info` 返回的 `next_statuses`。
 
+### 版本与类型变更
+
+`CreateStatusPageRequest` 与 `UpdateStatusPageRequest` 的 `CustomLinks` 元素是具名结构体（v0.22 起）：`CreateStatusPageRequestCustomLinksItem` / `UpdateStatusPageRequestCustomLinksItem`，字段为 `ID`（链接的稳定 ID，新建时省略）、`Key`（链接文字）、`Value`（URL）与 `I18n`（按语言覆盖，键为 `zh`、`en`；每项可设 `Key` 与 `Value`，省略则回落到顶层值）。响应侧对应 `StatusPageInfoResponseCustomLinksItem` 与 `StatusPageItemCustomLinksItem`。
+
+此前元素是 `map[string]string`，用 map 字面量构造自定义链接的代码升级后不再编译。改成结构体字面量即可：
+
+```go
+_, _, err = client.StatusPages.Create(ctx, &flashduty.CreateStatusPageRequest{
+	// 其余字段省略
+	CustomLinks: []flashduty.CreateStatusPageRequestCustomLinksItem{
+		{Key: "文档", Value: "https://docs.example.com"},
+		{Key: "状态页", Value: "https://status.example.com", I18n: map[string]flashduty.CreateStatusPageRequestCustomLinksItemI18nValue{
+			"en": {Key: "Docs", Value: "https://docs.example.com/en"},
+		}},
+	},
+})
+```
+
+升级 minor 版本前先编译一次：生成类型随接口 schema 变化，字段类型改动只在编译期暴露，不会在运行期报错。页面语言（`EnabledLocales`、`I18n`）的取值口径见[创建状态页](/zh/api-reference/on-call/status-pages/status-page-create)。
+
 ## 响应时间戳
 
 响应中的时间字段是自描述的 `Timestamp`（Unix 秒）或 `TimestampMilli`（毫秒）类型（请求与响应共用的类型是例外，见下方警告）。它们序列化为本地时区的 RFC3339 字符串，因此 JSON、日志以及面向 LLM 的输出都直接可读；原始 epoch 仍只需一次方法调用即可取到。
@@ -539,6 +559,10 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 附件必须挂在已存在的会话下。要在第一条消息之前上传附件，先用 `WriteCreate`（`POST /safari/session/create`）建一个空会话：`AppName` 必填，`EntryKind` 取 `web`、`im`、`api` 或 `automation`，`TeamID` 创建后不可修改。
 
 `UploadAttachment`（`POST /safari/attachment/upload`）把文件存到某个会话下。`SessionAttachmentUploadRequest` 的 `SessionID`、`File`、`Filename` 都必填，单个文件最大 50 MB。返回的 `SessionAttachment` 用 `FilePart()` 转成 `SessionMessagePart`，直接放进下一条消息的 `Parts`：
+
+<Note>
+50 MB 的附件不受 30 秒总时长限制：上传把 `WithTimeout` 当作无进展上限，慢速上行的大文件只要还在持续发送就不会被切断。真正卡住时返回 `flashduty: upload to <url> made no progress for 30s: context deadline exceeded`，用 `errors.Is(err, context.DeadlineExceeded)` 即可判定。需要硬性总时长上限时，改为给 `ctx` 设 `context.WithTimeout`，它照常生效。
+</Note>
 
 ```go
 att, _, err := client.Sessions.UploadAttachment(ctx, &flashduty.SessionAttachmentUploadRequest{

@@ -94,7 +94,7 @@ Actions with no data payload return only two values, `(*Response, error)`, for e
 
 ## Create a client
 
-`NewClient` takes an `app_key` plus zero or more `Option`s. An empty `app_key` returns an error directly. The default Base URL is `https://api.flashcat.cloud`, the default HTTP timeout is 30 seconds, and the default User-Agent is `go-flashduty`.
+`NewClient` takes an `app_key` plus zero or more `Option`s. An empty `app_key` returns an error directly. The default Base URL is `https://api.flashcat.cloud`, the default HTTP timeout is 30 seconds, and the default User-Agent is `go-flashduty`. File uploads use that timeout differently: it caps how long an upload may go without progress, not how long it may take in total (see `WithTimeout` below).
 
 ```go
 client, err := flashduty.NewClient("YOUR_APP_KEY",
@@ -112,7 +112,7 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 | Option | Description |
 |--------|------|
 | `WithBaseURL(raw string)` | Override the API base URL (default `https://api.flashcat.cloud`). Use it to point at your own gateway for private deployments; the address may carry a path prefix (with `https://gateway.example.com/api`, requests go to `/api/<endpoint>`, with or without a trailing `/`); an invalid URL errors at the `NewClient` stage |
-| `WithTimeout(d time.Duration)` | Set the overall timeout of the underlying HTTP client |
+| `WithTimeout(d time.Duration)` | Set the overall timeout of the underlying HTTP client (30 seconds by default). File uploads (`Sessions.UploadAttachment`, `Skills.WriteUpload`, `AlertEnrichment.MappingDataWriteUpload`) treat it as a **no-progress limit** instead: the upload fails once `d` passes with no data read, or once its body is sent and no response arrives within `d`. Total upload time is unbounded. Pass `0` for no limit |
 | `WithUserAgent(ua string)` | Set the `User-Agent` header carried on every request |
 | `WithHTTPClient(hc *http.Client)` | Replace the underlying `*http.Client`; ignored when `nil` |
 | `WithTransport(rt http.RoundTripper)` | Set a custom `http.RoundTripper`, the idiomatic hook for middleware such as retry, caching, tracing, and rate limiting; ignored when `nil` |
@@ -354,6 +354,26 @@ Two behaviours to know before you write:
 
 `UpdateChangeRequest.ChangeStatus` accepts only the current status or one it may move to; anything else is rejected. The valid values come from `next_statuses` in the `Info` response.
 
+### Versions and type changes
+
+`CustomLinks` on `CreateStatusPageRequest` and `UpdateStatusPageRequest` holds named structs (since v0.22): `CreateStatusPageRequestCustomLinksItem` / `UpdateStatusPageRequestCustomLinksItem`, with `ID` (the link's stable ID, omitted for a new link), `Key` (link text), `Value` (URL), and `I18n` (per-language overrides keyed `zh` and `en`; each entry may set `Key` and `Value` and falls back to the top-level values when omitted). The response side is `StatusPageInfoResponseCustomLinksItem` and `StatusPageItemCustomLinksItem`.
+
+The element used to be a `map[string]string`, so code that built custom links from map literals no longer compiles. Use a struct literal instead:
+
+```go
+_, _, err = client.StatusPages.Create(ctx, &flashduty.CreateStatusPageRequest{
+	// other fields omitted
+	CustomLinks: []flashduty.CreateStatusPageRequestCustomLinksItem{
+		{Key: "Docs", Value: "https://docs.example.com"},
+		{Key: "Status", Value: "https://status.example.com", I18n: map[string]flashduty.CreateStatusPageRequestCustomLinksItemI18nValue{
+			"zh": {Key: "文档", Value: "https://docs.example.com/zh"},
+		}},
+	},
+})
+```
+
+Compile once before upgrading a minor version: generated types follow the API schema, and a field type change surfaces at compile time rather than at run time. For the page-language fields (`EnabledLocales`, `I18n`), see [Create a status page](/en/api-reference/on-call/status-pages/status-page-create).
+
 ## Response timestamps
 
 Time fields in responses are self-describing `Timestamp` (Unix seconds) or `TimestampMilli` (milliseconds) types. Types shared by requests and responses are the exception (see the warning below). They serialize to RFC3339 strings in the local time zone, so JSON, logs, and LLM-facing output are directly readable; the raw epoch is still one method call away.
@@ -539,6 +559,10 @@ Every other field is optional:
 An attachment must belong to an existing session. To upload before the first message, create an empty session first with `WriteCreate` (`POST /safari/session/create`): `AppName` is required, `EntryKind` is `web`, `im`, `api`, or `automation`, and `TeamID` is immutable once the session exists.
 
 `UploadAttachment` (`POST /safari/attachment/upload`) stores a file under a session. `SessionID`, `File`, and `Filename` on `SessionAttachmentUploadRequest` are all required, and one file can be at most 50 MB. `FilePart()` on the returned `SessionAttachment` turns it into a `SessionMessagePart` for the next message's `Parts`:
+
+<Note>
+A 50 MB attachment is not bound by a 30-second total: uploads apply `WithTimeout` as a no-progress limit, so a large file on a slow uplink is never cut off while it keeps sending. A genuinely stalled upload returns `flashduty: upload to <url> made no progress for 30s: context deadline exceeded`; check it with `errors.Is(err, context.DeadlineExceeded)`. When you do want a hard total, set `context.WithTimeout` on `ctx` — that still applies.
+</Note>
 
 ```go
 att, _, err := client.Sessions.UploadAttachment(ctx, &flashduty.SessionAttachmentUploadRequest{
