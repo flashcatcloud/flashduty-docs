@@ -31,6 +31,11 @@ consolidated) and fails on:
                        rejects the whole spec on one bare or dangling $ref
   undeclared-tag       operation tags must be declared in the spec's tags list;
                        a typo creates an unexpected automatic navigation group
+  missing-access       every operation carries `x-flashduty-access: read|write`,
+                       taken from the read/write segment of the API's registry
+                       name; the SDK, CLI and MCP server gate write calls on it
+  access-mismatch      one method + path must carry the same access value in
+                       every spec file (en/zh, per-module and consolidated)
 
 Usage:
   python3 scripts/lint_openapi.py            # lint all spec files, exit 1 on violations
@@ -214,7 +219,10 @@ def check_example(spec, schema, ex, file, where, rep, path="$", response=False, 
             rep.add(file, "example-mismatch", where, f"{path}={ex!r} is not a {kind}")
 
 
-def lint_operations(spec, file, rep):
+ACCESS_VALUES = ("read", "write")
+
+
+def lint_operations(spec, file, rep, access_seen):
     declared_tags = {tag["name"] for tag in spec.get("tags", [])}
     for path, pi in spec.get("paths", {}).items():
         if not isinstance(pi, dict):
@@ -231,6 +239,15 @@ def lint_operations(spec, file, rep):
                 rep.add(file, "missing-example", where, "request body has no example")
             if body.get("schema") and "example" in body:
                 check_example(spec, body["schema"], body["example"], file, where + " request", rep)
+            access = op.get("x-flashduty-access")
+            if access not in ACCESS_VALUES:
+                rep.add(file, "missing-access", where,
+                        f"x-flashduty-access is {access!r}; want one of {ACCESS_VALUES}")
+            else:
+                prev = access_seen.setdefault(where, (access, file))
+                if prev[0] != access:
+                    rep.add(file, "access-mismatch", where,
+                            f"{access!r} here but {prev[0]!r} in {prev[1]}")
             if "403" not in op.get("responses", {}):
                 rep.add(file, "missing-403", where, "no 403 response")
             if len(op.get("description", "")) > MAX_OP_DESCRIPTION:
@@ -264,13 +281,13 @@ def lint_refs(spec, node, file, rep, where="$"):
             lint_refs(spec, v, file, rep, f"{where}[{i}]")
 
 
-def lint_file(path, rep):
+def lint_file(path, rep, access_seen):
     spec = json.load(open(path))
     file = path.name
     lint_refs(spec, spec, file, rep)
     for name, schema in spec.get("components", {}).get("schemas", {}).items():
         walk_properties(schema, f"schema:{name}", file, rep, set())
-    lint_operations(spec, file, rep)
+    lint_operations(spec, file, rep, access_seen)
 
 
 def main():
@@ -280,8 +297,9 @@ def main():
         print(f"no spec files matched {SPEC_GLOB} under {ROOT}", file=sys.stderr)
         return 2
     rep = Reporter()
+    access_seen = {}
     for f in files:
-        lint_file(f, rep)
+        lint_file(f, rep, access_seen)
     if not rep.violations:
         print(f"OK: {len(files)} spec files, no violations")
         return 0
