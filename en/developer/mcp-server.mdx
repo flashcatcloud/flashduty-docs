@@ -8,7 +8,7 @@ keywords: ["MCP", "Model Context Protocol", "AI", "Claude", "Cursor", "Flashduty
 Flashduty MCP Server is a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introduction) server that connects the Flashduty API to MCP-capable AI tools (such as Cursor and Claude Desktop). With it, you can let an LLM query, acknowledge, and close incidents, retrieve channels and members, and validate notification templates directly — embedding incident management and automation into your AI workflow.
 
 <Info>
-  Flashduty MCP Server provides a curated, task-oriented toolset; it does not mirror the full Flashduty Open API. For 1:1 coverage of every Open API operation, use the [Flashduty CLI](/en/developer/cli); agents with shell access can call the CLI directly.
+  By default only the `core` toolset is enabled: 23 task-oriented tools with simple arguments that take little context. Every Open API operation also has a tool, which you enable by domain, by product, or with `all`. See [Toolsets and tools](#toolsets-and-tools).
 </Info>
 
 ## Use cases
@@ -154,8 +154,8 @@ Flashduty MCP Server supports toolset trimming, read-only mode, output format, a
 | Variable | Default | Description |
 | --- | --- | --- |
 | `FLASHDUTY_APP_KEY` | - | Flashduty APP Key; required for stdio and Docker deployments. The `http` transport reads the credential from each request and does not use this variable. |
-| `FLASHDUTY_TOOLSETS` | all toolsets | Comma-separated list of enabled toolsets (for example, `incidents,users,channels`); use `all` to enable everything. |
-| `FLASHDUTY_READ_ONLY` | `false` | Enable read-only mode (`1` or `true`), keeping only query tools and forbidding any write operations. |
+| `FLASHDUTY_TOOLSETS` | stdio: `core`; `http`: every toolset | Comma-separated toolsets; for the values, see [Toolsets and tools](#toolsets-and-tools). In stdio mode, the toolsets to enable; in `http` mode, the toolsets a connection can select with `?toolsets=`. |
+| `FLASHDUTY_READ_ONLY` | `false` | Enable read-only mode (`1` or `true`), hiding every write tool and keeping only query tools. |
 | `FLASHDUTY_OUTPUT_FORMAT` | `json` | Tool result output format, either `json` or `toon`. |
 | `FLASHDUTY_BASE_URL` | `https://api.flashcat.cloud` | Base URL of the Flashduty API. |
 
@@ -211,8 +211,10 @@ When using the official remote instance, append query parameters to the URL to c
 
 | Query parameter | Description |
 | --- | --- |
-| `toolsets` | Comma-separated list of enabled toolsets (for example, `incidents,users,channels`). |
-| `read_only` | Set to `true` to enable read-only mode. |
+| `toolsets` | Comma-separated list of enabled toolsets (for example, `core,oncall-schedules`); `core` when omitted. |
+| `read_only` | Set to `true` to enable read-only mode, hiding every write tool. |
+
+Tools that aren't enabled don't appear in the tool list, and a call to one is answered as a call to a tool that doesn't exist.
 
 ### Output format (TOON)
 
@@ -220,7 +222,46 @@ The server supports outputting tool results in [TOON (Token-Oriented Object Nota
 
 ## Toolsets and tools
 
-The server provides **8 toolsets and 23 tools** in total, all enabled by default. The table below summarizes each toolset:
+A connection selects toolsets with `?toolsets=` (remote service) or with `--toolsets` or `FLASHDUTY_TOOLSETS` (local deployment). Separate several values with commas, for example `core,oncall-schedules`. Without a selection, `core` is enabled.
+
+| Value | Tools enabled |
+| --- | --- |
+| `core` (default) | 23 task-oriented tools: the eight toolsets `incidents`, `status_page`, `templates`, `users`, `channels`, `alerts`, `changes`, and `fields`. See [core tools](#core-tools) below |
+| One of the eight toolset names, such as `incidents` | A single toolset of `core` |
+| `oncall`, `monitors`, `rum`, `ai-sre`, `platform` | Every Open API operation of that product: 216, 46, 81, 56, and 28 tools |
+| A domain name, such as `oncall-incidents` | The Open API operations of one domain. See [Domain toolsets](#domain-toolsets) |
+| `all` | All of the above, 450 tools |
+
+<Warning>
+  With `all`, the tool list is about 1.5 MB. Use `all` only in clients that load tools on demand (for example, Claude Code tool search); in your own programs and other clients, enable one to three domains.
+</Warning>
+
+### Domain toolsets
+
+A domain toolset has one tool for each Open API operation, and each domain matches one group in the [API catalog](/en/openapi/api-catalog). A domain name joins the product name and the group name:
+
+| Product | Domain toolsets |
+| --- | --- |
+| On-call | `oncall-alert-enrichment`, `oncall-alerts`, `oncall-analytics`, `oncall-calendars`, `oncall-changes`, `oncall-channels`, `oncall-dedicated-integrations`, `oncall-im-integrations`, `oncall-incidents`, `oncall-integrations`, `oncall-licenses`, `oncall-notification-templates`, `oncall-schedules`, `oncall-status-pages` |
+| Monitors | `monitors-alert-rules`, `monitors-dashboards`, `monitors-data-sources`, `monitors-diagnostics`, `monitors-rule-folders` |
+| RUM | `rum-applications`, `rum-behavior-events`, `rum-dashboards`, `rum-data-query`, `rum-error-ingestion-rules`, `rum-facets`, `rum-funnels`, `rum-heatmaps`, `rum-issue-preset-severity-rules`, `rum-issues`, `rum-resources`, `rum-session-replay`, `rum-sourcemaps`, `rum-user-lookup` |
+| AI SRE | `ai-sre-a2a-agents`, `ai-sre-artifacts`, `ai-sre-automations`, `ai-sre-knowledge`, `ai-sre-mcp-servers`, `ai-sre-runners`, `ai-sre-sessions`, `ai-sre-skills` |
+| Platform | `platform-account`, `platform-audit-logs`, `platform-members`, `platform-roles-permissions`, `platform-teams` |
+
+For the tools in each toolset, see [docs/tools.md](https://github.com/flashcatcloud/flashduty-mcp-server/blob/main/docs/tools.md) in the GitHub repository.
+
+### Domain tool arguments and results
+
+- **Name**: taken from the operation's path, and matching a [Flashduty CLI](/en/developer/cli) command. For example, `/incident/alert/list` is the tool `incident_alert-list` and the command `flashduty incident alert-list`.
+- **Arguments**: the same as the operation's request parameters. For the fields, see the operation's page in the API reference.
+- **Time window**: pass the operation's start and end time as `since` / `until`. They accept relative durations (`24h`, `7d`), RFC3339, a date (`2026-04-01`), a date and time, and Unix seconds or milliseconds. When the operation requires a time window, `until` defaults to now and `since` to 24 hours before `until`; other operations use their own default when you omit both. The result's `window` field states the range queried.
+- **List results**: carry a `completeness` field that states how many items this page has, the total, and the argument to pass for the next page.
+- **Result size**: a result is capped at 100 KB. A list over the cap keeps as many leading items as fit, and its `completeness` states how many were cut. Any other result is cut off and ends with the arguments that make it smaller.
+- **Operations without a tool**: the 12 operations that upload or download files (multipart, CSV, NDJSON, archives) have no tool. Use the CLI or call the API directly.
+
+### core tools
+
+`core` holds eight toolsets with 23 tools:
 
 | Toolset | Tools | Description |
 | --- | --- | --- |
@@ -236,21 +277,6 @@ The server provides **8 toolsets and 23 tools** in total, all enabled by default
 <Note>
   Toolset names (`incidents`, `status_page`) are internal program identifiers; keep them in English when configuring.
 </Note>
-
-### Pagination parameters
-
-List-style query tools use one shared pagination contract: `limit` is the number of items per page, default `20`, max `100`; `page` is a 1-based page number, default `1`. When more results remain, the response includes `truncated: true` and a `hint` that names the next page to request, such as `page:2`.
-
-The following tools support `limit` / `page`:
-
-| Tool | Pagination behavior |
-|---|---|
-| `query_incidents` | Normal list queries use `limit` / `page`; direct lookup with `incident_ids` ignores other filters and does not page |
-| `query_incident_alerts` | `page` applies to every requested incident's alert list; when one incident still has more alerts, that incident entry carries `truncated` and `hint` |
-| `query_channels` | Name search and `channel_ids` filtering both support `limit` / `page` |
-| `query_members` | Name or email search supports pagination; direct lookup with `person_ids` returns the requested members and does not page |
-| `query_teams` | Name search supports pagination; direct lookup with `team_ids` returns the requested teams and does not page |
-| `query_changes` | Normal filtered queries support pagination; with `change_ids`, the tool filters within the current page, reports the matched count, and does not add a pagination hint |
 
 The tools in each toolset are as follows:
 
@@ -341,6 +367,39 @@ The tools in each toolset are as follows:
   </Accordion>
 </AccordionGroup>
 
+### Pagination parameters for core tools
+
+List-style query tools use one shared pagination contract: `limit` is the number of items per page, default `20`, max `100`; `page` is a 1-based page number, default `1`. When more results remain, the response includes `truncated: true` and a `hint` that names the next page to request, such as `page:2`.
+
+The following tools support `limit` / `page`:
+
+| Tool | Pagination behavior |
+|---|---|
+| `query_incidents` | Normal list queries use `limit` / `page`; direct lookup with `incident_ids` ignores other filters and does not page |
+| `query_incident_alerts` | `page` applies to every requested incident's alert list; when one incident still has more alerts, that incident entry carries `truncated` and `hint` |
+| `query_channels` | Name search and `channel_ids` filtering both support `limit` / `page` |
+| `query_members` | Name or email search supports pagination; direct lookup with `person_ids` returns the requested members and does not page |
+| `query_teams` | Name search supports pagination; direct lookup with `team_ids` returns the requested teams and does not page |
+| `query_changes` | Normal filtered queries support pagination; with `change_ids`, the tool filters within the current page, reports the matched count, and does not add a pagination hint |
+
+## Skills
+
+Flashduty MCP Server ships a set of Agent Skills that state which tools to call for common tasks, which arguments matter, and which toolsets to enable:
+
+| Skill | For |
+| --- | --- |
+| `flashduty-incident-triage` | Find an incident by ID, short number, or keyword, and read its timeline, alerts, the changes before it, and similar past incidents |
+| `flashduty-on-call` | Who is on call and who an incident pages: escalation rules and schedule shifts |
+| `flashduty-alert-noise` | Alert and incident volume of a channel, the alerts and resources that fire most, and the noise reduction already set up |
+| `flashduty-status-page` | Post and update a status page incident |
+| `flashduty-post-incident-review` | Collect the facts for a post-mortem |
+| `flashduty-tools` | An index of every toolset and its tools |
+
+You can get the skills in two ways:
+
+- **Over MCP**: the server implements the MCP Skills extension (`io.modelcontextprotocol/skills`). Clients that support the extension receive the skills when they connect, with no extra setup. The skills don't depend on the enabled toolsets or read-only mode, and both the remote service and local deployments serve them.
+- **As files**: run `npx skills add flashcatcloud/flashduty-mcp-server`, or copy the `flashduty-*` directories under `skills/` in the repository into `.claude/skills/` (Claude Code) or `.agents/skills/` (Cursor, Codex, Gemini CLI, Copilot). The skills call this server's tools, so you still need to configure the MCP Server.
+
 ## Related resources
 
 <CardGroup cols={2}>
@@ -348,7 +407,7 @@ The tools in each toolset are as follows:
     The Go SDK that MCP Server depends on, covering the entire Flashduty Open API.
   </Card>
   <Card title="Flashduty CLI" icon="terminal" href="/en/developer/cli">
-    Command-line tool covering the Flashduty Open API, useful when an agent needs complete API coverage.
+    Command-line tool covering the Flashduty Open API, for scripts and agents with shell access.
   </Card>
   <Card title="GitHub repository" icon="rocket" href="https://github.com/flashcatcloud/flashduty-mcp-server">
     Browse the source, releases, and issue tracker.
