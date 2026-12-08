@@ -58,7 +58,7 @@ async function fetchOnce(url, expectImage) {
       redirect: 'manual',
       signal,
       // The CDNs reject hotlinked requests that carry no console referrer.
-      headers: { Referer: 'https://console.flashcat.cloud/' },
+      headers: { Referer: 'https://console.flashduty.com/' },
     });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
