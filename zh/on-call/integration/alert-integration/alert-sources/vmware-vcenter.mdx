@@ -1,0 +1,245 @@
+---
+title: "VMware vCenter 告警集成"
+sidebarTitle: "VMware vCenter"
+description: "通过 flashduty-vmware-snmp 接收 VMware vCenter Server 6.x、7.x 和 8.x 的告警 Trap，按告警和目标对象合并，状态恢复时自动关闭。"
+keywords: ["告警集成", "VMware", "vCenter", "vSphere", "SNMP Trap", "vpxdAlarmInfo", "flashduty-vmware-snmp"]
+---
+
+VMware vCenter Server 的告警动作支持发送 SNMP Trap，不支持直接发送 HTTP Webhook。在您的内网 Linux 或 Windows 主机部署 `flashduty-vmware-snmp` 接收 UDP Trap 并通过 HTTPS 转发到 Flashduty On-call：有状态告警按 vCenter、目标对象和告警名称合并，回到正常状态时自动恢复。支持 vCenter Server 6.x、7.x 和 8.x。
+
+<div className="hide">
+
+## 在 Flashduty On-call
+
+您可通过以下两种方式获取集成推送地址，任选其一即可。
+
+### 使用专属集成
+
+1. 进入 Flashduty 控制台，选择 **协作空间**，打开一个协作空间
+2. 选择 **配置** → **集成数据** → **专属集成**，点击 **新增集成**
+3. 选择 **VMware vCenter**，点击 **保存**
+4. 打开生成的集成卡片，复制 **推送地址**
+
+### 使用共享集成
+
+1. 进入 Flashduty 控制台，选择 **集成中心 → 告警事件**
+2. 选择 **VMware vCenter**，填写集成名称
+3. 配置默认路由并选择协作空间；创建后可在 **路由** 中增加更多规则
+4. 点击 **保存**，复制生成的 **推送地址**
+
+</div>
+
+## 配置转发器与 vCenter
+
+<Steps>
+<Step title="在内网主机部署 flashduty-vmware-snmp">
+
+准备一台与 vCenter 网络互通且可访问公网 HTTPS（`api.flashcat.cloud:443`）的 Linux 或 Windows（支持 64 位与 32 位）主机，按操作系统完成安装：
+
+<Tabs>
+<Tab title="Linux (amd64 / arm64)">
+
+下载对应架构的安装包并注册为 `systemd` 服务：
+
+```bash
+ARCH=amd64   # ARM64 主机改为 arm64
+curl -fsSLO "https://static.flashcat.cloud/flashduty-vmware-snmp/v0.1.0/flashduty-vmware-snmp_0.1.0_linux_${ARCH}.tar.gz"
+curl -fsSLO "https://static.flashcat.cloud/flashduty-vmware-snmp/v0.1.0/sha256sums.txt"
+grep "linux_${ARCH}.tar.gz" sha256sums.txt | sha256sum -c -
+
+tar -xzf "flashduty-vmware-snmp_0.1.0_linux_${ARCH}.tar.gz"
+sudo install -m 0755 flashduty-vmware-snmp /usr/local/bin/flashduty-vmware-snmp
+sudo install -m 0644 flashduty-vmware-snmp.service /etc/systemd/system/flashduty-vmware-snmp.service
+```
+
+创建配置文件 `/etc/flashduty/vmware-snmp.env`（设置 `0600` 权限，自定义团体名如 `vc-trap`）并启动服务：
+
+```bash
+sudo install -d -m 0755 /etc/flashduty
+sudo tee /etc/flashduty/vmware-snmp.env >/dev/null <<'EOF'
+VMWARE_SNMP_LISTEN=0.0.0.0:162
+VMWARE_SNMP_PUSH_URL='{integration_url}'
+VMWARE_SNMP_COMMUNITY=vc-trap
+EOF
+sudo chmod 0600 /etc/flashduty/vmware-snmp.env
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now flashduty-vmware-snmp
+```
+
+</Tab>
+<Tab title="Windows (64 位 / 32 位)">
+
+以**管理员身份**打开 PowerShell，自动识别 64 位（`amd64`）或 32 位（`386`）系统，下载校验并解压到 `C:\Program Files\Flashduty`：
+
+```powershell
+$Arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
+$Zip  = "flashduty-vmware-snmp_0.1.0_windows_$Arch.zip"
+$Base = "https://static.flashcat.cloud/flashduty-vmware-snmp/v0.1.0"
+
+Invoke-WebRequest -Uri "$Base/$Zip" -OutFile $Zip
+Invoke-WebRequest -Uri "$Base/sha256sums.txt" -OutFile sha256sums.txt
+$Expected = ((Select-String -Path sha256sums.txt -Pattern "windows_$Arch\.zip").Line -split '\s+')[0]
+if ((Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower() -ne $Expected.ToLower()) {
+  throw "SHA256 mismatch"
+}
+
+New-Item -ItemType Directory -Force -Path "C:\Program Files\Flashduty", "C:\ProgramData\Flashduty" | Out-Null
+Expand-Archive -Path $Zip -DestinationPath "C:\Program Files\Flashduty" -Force
+```
+
+写入配置文件 `C:\ProgramData\Flashduty\vmware-snmp.env`（收敛文件 ACL 仅允许 `SYSTEM` 与管理员读取，自定义团体名如 `vc-trap`），放行防火墙 `UDP 162` 并注册启动 Windows 服务：
+
+```powershell
+@"
+VMWARE_SNMP_LISTEN=0.0.0.0:162
+VMWARE_SNMP_PUSH_URL='{integration_url}'
+VMWARE_SNMP_COMMUNITY=vc-trap
+VMWARE_SNMP_LOG_FILE=C:\ProgramData\Flashduty\vmware-snmp.log
+"@ | Set-Content -Encoding UTF8 "C:\ProgramData\Flashduty\vmware-snmp.env"
+
+icacls "C:\ProgramData\Flashduty\vmware-snmp.env" /inheritance:r /grant:r "SYSTEM:(R)" "Administrators:(F)"
+
+# 若本机启用了 Windows 自带的 SNMP Trap 服务占用 162 端口，先停用它
+if (Get-Service SNMPTRAP -ErrorAction SilentlyContinue) {
+  Stop-Service SNMPTRAP -Force
+  Set-Service SNMPTRAP -StartupType Disabled
+}
+
+New-NetFirewallRule -DisplayName "Flashduty VMware SNMP" -Direction Inbound -Protocol UDP -LocalPort 162 -Action Allow
+
+New-Service -Name FlashdutyVMwareSNMP -DisplayName "Flashduty VMware SNMP" -BinaryPathName '"C:\Program Files\Flashduty\flashduty-vmware-snmp.exe" --env-file "C:\ProgramData\Flashduty\vmware-snmp.env"' -StartupType Automatic
+sc.exe failure FlashdutyVMwareSNMP reset= 86400 actions= restart/3000/restart/3000/restart/3000
+Start-Service FlashdutyVMwareSNMP
+```
+
+</Tab>
+</Tabs>
+
+启动参数说明（均支持环境变量、`--env-file` 配置文件与命令行参数）：
+
+| 环境变量 / 参数 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `VMWARE_SNMP_PUSH_URL` / `--push-url` | 必填 | Flashduty 集成推送地址 `{integration_url}`；建议通过受权限保护的 `.env` 文件传入，避免命令行参数在进程列表中暴露 `integration_key` |
+| `VMWARE_SNMP_LISTEN` / `--listen` | `0.0.0.0:162` | UDP 监听地址；Linux `systemd` 单元通过 `CAP_NET_BIND_SERVICE` 以非特权用户绑定 162 端口 |
+| `VMWARE_SNMP_COMMUNITY` / `--community` | 空（不校验） | 允许接收的 SNMP 团体名白名单，多个值用英文逗号分隔；团体名不会转发到云端 |
+| `VMWARE_SNMP_QUEUE_SIZE` / `--queue-size` | `10000` | 内存 FIFO 队列容量；单队列串行投递，网络异常或服务端繁忙时自动退避重试最多 10 分钟 |
+| `VMWARE_SNMP_TIMEOUT` / `--timeout` | `10s` | 单次 HTTPS 请求超时时间 |
+| `VMWARE_SNMP_LOG_FILE` / `--log-file` | 标准输出 | JSON 日志文件路径（Windows 服务模式下建议配置） |
+| `--env-file` | 空 | 读取 `KEY=VALUE` 格式配置文件路径 |
+| `--send-test` | `false` | 向本地 `--listen` 端口发送一条 vCenter 诊断测试 Trap 后退出 |
+
+转发器支持 SNMPv1 和 SNMPv2c Trap，不支持 SNMPv3；请确认主机防火墙已放行入站 `UDP 162` 端口。
+
+</Step>
+
+<Step title="在 vCenter Server 中配置 SNMP 接收方">
+
+**操作路径**：vSphere Client › 选中顶层 **vCenter Server** 实例 › **配置（Configure）** › **设置（Settings） → 常规（General）** › **编辑（Edit）** › **SNMP 接收方（SNMP receivers）**
+
+| 字段 | 填写 |
+| :--- | :--- |
+| 主接收方 URL（Primary Receiver URL） | 部署 `flashduty-vmware-snmp` 的主机 IP 或域名 |
+| 启用接收方（Enable receiver） | 勾选 |
+| 接收方端口（Receiver port） | `162`（修改过 `VMWARE_SNMP_LISTEN` 时填对应端口） |
+| 团体字符串（Community string） | 与 `VMWARE_SNMP_COMMUNITY` 一致，例如 `vc-trap` |
+
+点击 **保存（Save）**。
+
+<Warning>
+请通过 vSphere Client 的 **SNMP 接收方** 配置告警目标，不要只在 VCSA Appliance Shell 中执行 `snmp.set`：VCSA 内置两个独立的 SNMP Agent，告警由 `vpxd` 按 vSphere Client 中的接收方发送 SNMPv1 Trap，Appliance Shell 配置的是操作系统级 Agent，默认不转发 vCenter 告警。
+</Warning>
+
+</Step>
+
+<Step title="在告警定义中启用发送 SNMP Trap 与恢复规则">
+
+**操作路径**：vSphere Client › 选中对象（如 vCenter Server） › **配置（Configure）** › **更多（More） → 告警定义（Alarm Definitions）** › 新建或编辑告警
+
+1. 在告警触发规则中打开 **发送 SNMP 陷阱（Send SNMP traps）**
+2. 同时勾选触发与恢复状态转换（例如 **正常 → 警告**、**警告 → 严重** 以及 **警告 → 正常**、**严重 → 正常**）
+3. 若告警包含 **重置规则（Reset rules）**（有状态事件告警），在重置规则中同样开启 **发送 SNMP 陷阱**；未开启重置通知时，状态回到绿色不会发送恢复 Trap
+
+vCenter 默认对同一告警动作有 5 分钟节流窗口，5 分钟内的重复状态切换可能被抑制。
+
+</Step>
+
+<Step title="验证连通性与告警生命周期">
+
+在部署主机执行内置测试命令，向本地监听端口发送一条 vCenter 诊断 Trap 验证端到端连通性：
+
+<Tabs>
+<Tab title="Linux">
+
+```bash
+sudo /usr/local/bin/flashduty-vmware-snmp --env-file /etc/flashduty/vmware-snmp.env --send-test
+```
+
+</Tab>
+<Tab title="Windows">
+
+```powershell
+& "C:\Program Files\Flashduty\flashduty-vmware-snmp.exe" --env-file "C:\ProgramData\Flashduty\vmware-snmp.env" --send-test
+```
+
+</Tab>
+</Tabs>
+
+Flashduty 会收到标题为 `VMware vCenter SNMP test notification` 的 Info 告警（vCenter 重启时也会发送该 `vpxdDiagnostic` Trap），确认链路正常后手动关闭即可。随后在 vCenter 中让一条告警真实触发并恢复，确认同一条 Flashduty 告警完成状态更新与恢复，且集成卡片显示 **最新事件时间**。
+{/* console:
+接入清单中的「收到第一个事件」同时变为已完成。
+*/}
+
+</Step>
+</Steps>
+
+## Alert Key 与恢复规则
+
+Flashduty 解析 `VMWARE-VC-EVENT-MIB` 的 `vpxdAlarmInfo`（`.1.3.6.1.4.1.6876.4.3.0.203`），不处理 vCenter 4.x 已废弃的 `vpxdAlarm`（`.201`）；非 vCenter 告警类的其他 Trap 会被静默忽略。
+
+由于 `vpxdAlarmInfo` 报文不包含告警定义 ID 或对象 MoRef，Flashduty 使用以下四个字段派生稳定的 Alert Key：
+
+- 转发器接收报文时的 vCenter 源 IP（`source`）
+- 目标对象类型（`vmwVpxdTargetObjType`：`host`、`vm`、`other`、`unknown`）
+- 目标对象名称（`vmwVpxdTargetObj`）
+- 告警名称（取 `vmwVpxdObjValue` 首行第一个 `" - "` 之前的前缀：内置告警为系统名如 `alarm.VmCPUUsageAlarm`，自定义告警为显示名）
+
+指标当前值、事件时间、旧状态与新状态变化都不会改变 Alert Key。使用时请注意以下限制：
+
+- **对象改名**：告警处于活动状态期间若修改了虚拟机或主机名称，恢复 Trap 的对象名称变化，原告警需手动关闭
+- **跨数据中心同名对象**：同一台 vCenter 下不同数据中心内同名且同类型的对象触发同一告警时，会合并为一条告警
+- **无状态告警（一次性事件）**：vCenter 部分预置告警为无状态告警（如 **Host connection failure**、**Health status changed**），其状态固定为 `Unset` 且不会发送恢复 Trap；每次触发都会生成独立告警，需手动关闭或在协作空间开启[超时自动关闭](/zh/on-call/channel/create-edit)
+- **vCenter 6.0 / 6.5 个别内置告警**：**Host connection and power state** 在部分场景下可能发送不同的告警名前缀，导致恢复无法自动关联
+
+## 状态和告警等级
+
+恢复判断依据 `vmwVpxdNewStatus`（不区分大小写），同时兼容旧版颜色词与新版严重程度词：
+
+| vCenter `vmwVpxdNewStatus` | Flashduty 状态或告警等级 |
+| :--- | :--- |
+| `Red`、`Critical`、`赤` | Critical（触发） |
+| `Yellow`、`Warning` | Warning（触发） |
+| `Green`、`Normal`、`緑` | 恢复 |
+| `Gray`、`Grey`、`Unknown` | Info（触发） |
+| `Unset` | Warning（无状态告警，独立触发，不自动恢复） |
+| 空值或其他值 | Warning（触发，原值保留在 `new_status` 标签中） |
+
+生成的告警附带以下标签：
+
+| 标签 | 来源 |
+| :--- | :--- |
+| `check` | 从 `vmwVpxdObjValue` 提取的告警名称 |
+| `resource` | `vmwVpxdTargetObj`（主机名、虚拟机名或 `Datacenters`） |
+| `vcenter` | 发送 Trap 的 vCenter 源 IP |
+| `target_type` | `host`、`vm`、`other` 或 `unknown` |
+| `old_status`、`new_status` | `vmwVpxdOldStatus`、`vmwVpxdNewStatus` 原始值 |
+| `snmp_version` | `1` 或 `2c` |
+
+## 排查问题
+
+- **未收到 Trap**：Linux 执行 `sudo journalctl -u flashduty-vmware-snmp -f`，Windows 查看 `C:\ProgramData\Flashduty\vmware-snmp.log` 并确认 `Get-Service FlashdutyVMwareSNMP` 为 `Running`（且系统自带 `SNMPTRAP` 服务未占用 `UDP 162`）；检查防火墙是否放行 `UDP 162`，并确认在 vSphere Client 的 **SNMP 接收方**（而非仅在 Appliance Shell）中启用了接收方且团体名一致
+- **日志提示 rejected（状态码 400）**：确认 `VMWARE_SNMP_PUSH_URL` 是完整的 **VMware vCenter** 集成推送地址并包含 `integration_key`
+- **告警没有自动恢复**：确认告警定义中勾选了回到正常的转换动作，且有状态事件告警的 **重置规则** 中同样开启了 **发送 SNMP 陷阱**；检查告警是否为 `new_status=Unset` 的无状态告警
+- **快速触发后未收到后续通知**：受 vCenter 默认 5 分钟动作节流窗口限制，等待窗口过去后再验证
+
+更多说明请参阅 Broadcom 文档 [Using SNMP Traps with vCenter Server](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-monitoring-and-performance/snmp-and-vsphere/using-snmp-traps-with-vcenter-server.html)。

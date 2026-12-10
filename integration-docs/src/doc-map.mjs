@@ -12,6 +12,7 @@ export const docMap = {
   AliyunARMS: `${alertBase}/aliyun-arms.mdx`,
   AliyunCmEvent: `${alertBase}/aliyun-cm-event.mdx`,
   AliyunCm: `${alertBase}/aliyun-cm-metrics.mdx`,
+  AliyunCmsV2: `${alertBase}/aliyun-cms-v2.mdx`,
   AliyunSLS: `${alertBase}/aliyun-sls.mdx`,
   AWSCW: `${alertBase}/aws-cloudwatch.mdx`,
   AzureMonitor: `${alertBase}/azure-monitor.mdx`,
@@ -185,10 +186,12 @@ export const docMap = {
   Dbmarlin: `${alertBase}/dbmarlin.mdx`,
   Redash: `${alertBase}/redash.mdx`,
   Airbrake: `${alertBase}/airbrake.mdx`,
+  Akamai: `${alertBase}/akamai.mdx`,
   Opensearch: `${alertBase}/opensearch.mdx`,
   Logrocket: `${alertBase}/logrocket.mdx`,
   RedgateSqlMonitor: `${alertBase}/redgate-sql-monitor.mdx`,
   Gitlab: `${alertBase}/gitlab.mdx`,
+  N8n: `${alertBase}/n8n.mdx`,
   Hookdeck: `${alertBase}/hookdeck.mdx`,
   Bugsnag: `${alertBase}/bugsnag.mdx`,
   Raygun: `${alertBase}/raygun.mdx`,
@@ -297,6 +300,7 @@ export const docMap = {
   Suricata: `${alertBase}/suricata.mdx`,
   IbmQradar: `${alertBase}/ibm-qradar.mdx`,
   Opnsense: `${alertBase}/opnsense.mdx`,
+  VmwareVcenter: `${alertBase}/vmware-vcenter.mdx`,
 
   CustomChange: `${integrationBase}/change-integration/custom-event.mdx`,
   HerokuChange: `${integrationBase}/change-integration/heroku.mdx`,
@@ -344,6 +348,7 @@ export const docMap = {
   Wecom: `${integrationBase}/instant-messaging/wecom.mdx`,
   Slack: `${integrationBase}/instant-messaging/slack.mdx`,
   MicrosoftTeams: `${integrationBase}/instant-messaging/microsoft-teams.mdx`,
+  ZoomApp: `${integrationBase}/instant-messaging/zoom-app.mdx`,
 
   AlertWebhook: `${integrationBase}/webhooks/alert-webhook.mdx`,
   IncidentWebhook: `${integrationBase}/webhooks/incident-webhook.mdx`,
@@ -351,6 +356,7 @@ export const docMap = {
   JiraSync: `${integrationBase}/webhooks/jira-sync.mdx`,
   ServiceNowSync: `${integrationBase}/webhooks/servicenow-sync.mdx`,
   ServiceDeskPlusSync: `${integrationBase}/webhooks/servicedesk-plus-sync.mdx`,
+  BlueKingSync: `${integrationBase}/webhooks/blueking-sync.mdx`,
 
   Templates: 'on-call/configuration/templates.mdx',
   Link: `${integrationBase}/other-integration/link.mdx`

@@ -1,14 +1,14 @@
 ---
 title: "Tencent Cloud EventBridge"
 sidebarTitle: "Tencent Cloud EventBridge"
-description: "Sync Tencent Cloud EventBridge events to Flashduty through webhook for automated alert noise reduction"
+description: "Sync Tencent Cloud EventBridge events to Flashduty through webhook"
 ---
 
-Sync Tencent Cloud EventBridge events to Flashduty through webhook for automated alert noise reduction.
+Sync Tencent Cloud EventBridge events to Flashduty through webhook.
 
-<div class="hide">
+<div className="hide">
 
-## In Flashduty
+## In Flashduty On-call
 You can get the integration push URL in either of the following ways.
 
 ### Use a dedicated integration
@@ -19,7 +19,7 @@ Choose this option if all alerts go to one channel. It's the simpler setup.
   <Accordion title="View dedicated integration setup steps">
   
   1. In the Flashduty console, select **Channel** and open a channel
-  2. Select **Configuration** → **Integrations** → **Private integration**, then click **Add an integration**
+  2. Select **Configuration** → **Integrations** → **Private integration**, then click **Add integration**
   3. Choose **Tencent Cloud EventBridge** integration and click **Save** to generate a card
   4. Open the generated integration card and copy the **Push URL**
   
@@ -43,46 +43,119 @@ Choose this option if you need to route alerts to different channels based on th
 </AccordionGroup>
 </div>
 
-## In Tencent Cloud EventBridge
-<div class="md-block">
+## Configure Tencent Cloud EventBridge
 
-1. Log in to the Tencent Cloud console and open EventBridge
-2. Go to the **Event Rules** page and click **New**
-3. Set the name to Flashduty:
+<Steps>
+<Step title="Create an event rule in EventBridge">
 
-   <img alt="drawing" width="600" src="https://download.flashcat.cloud/tencent-eb-new-rule.png" />
+**Where**: Tencent Cloud console › EventBridge › 事件规则 (Event Rules) (select the region and event set at the top of the list) › 新建 (New)
 
-4. For event matching, select specific events in form mode, or enter the following JSON to match all events:
+| Field | Value |
+| --- | --- |
+| Rule name (required) | `Flashduty` |
+| Event pattern (required) | Select specific events in form mode, or use JSON mode with the pattern below to match all events |
 
-   ```
-   {
-     "source": [
-       {
-         "suffix": ".cloud.tencent"
-       }
-     ]
-   }
-   ```
+<img alt="New event rule in Tencent Cloud EventBridge" width="600" src="https://download.flashcat.cloud/tencent-eb-new-rule.png" />
 
-   As shown below:
+JSON that matches all events:
 
-   <img alt="drawing" width="600" src="https://download.flashcat.cloud/tencent-eb-match-rule.png" />
+```
+{
+  "source": [
+    {
+      "suffix": ".cloud.tencent"
+    }
+  ]
+}
+```
 
-5. Next, configure the event target by selecting "Message Push", "General Notification Template", "English", "API Callback", and "Custom webhook". Enter the integration push URL in the webhook address field
+<img alt="Event pattern in Tencent Cloud EventBridge" width="600" src="https://download.flashcat.cloud/tencent-eb-match-rule.png" />
 
-   <img alt="drawing" width="600" src="https://download.flashcat.cloud/tencent-eb-target-webhook.png" />
+</Step>
+<Step title="Set the event target to the Flashduty webhook">
 
-6. Click **Save**, return to the **Event Set** page, select an event set, and click **Send Event** to test
+**Where**: Tencent Cloud console › EventBridge › 事件规则 (Event Rules) › 新建 (New) › Next (event target)
 
-   <img alt="drawing" width="600" src="https://download.flashcat.cloud/tencent-eb-test-send.png" />
+| Field | Value |
+| --- | --- |
+| Target type (required) | `Message Push`. Only works for rules in a cloud-service event set, not custom event sets |
+| Notification template (required) | `General Notification Template` |
+| Language (required) | `English` |
+| Delivery method (required) | `API Callback` › `Custom webhook` |
+| Webhook address (required) | `{integration_url}` |
 
-7. Return to the integration list. If the integration shows a latest event time, the setup works
+Click **Save**.
 
-</div>
+<img alt="Webhook event target in Tencent Cloud EventBridge" width="600" src="https://download.flashcat.cloud/tencent-eb-target-webhook.png" />
 
-## Status mapping
+</Step>
+<Step title="Send a test event and confirm">
+
+**Where**: Tencent Cloud console › EventBridge › 事件集 (Event Sets) › your event set › 发送事件 (Send Event)
+
+Select an event set and click **Send Event**.
+
+<img alt="Sending a test event in Tencent Cloud EventBridge" width="600" src="https://download.flashcat.cloud/tencent-eb-test-send.png" />
+
+Return to Flashduty. If the integration shows a **latest event time**, the setup works.
+{/* console:
+The "first event received" item in the setup checklist turns green as well.
+*/}
+
+</Step>
+</Steps>
+
+## Payload
+
+An event rule posts a CloudEvents JSON object. Flashduty reads these fields:
+
+| Field | Meaning | Use in Flashduty |
+| :--- | :--- | :--- |
+| `id` | Event ID | Alert key for event types Flashduty does not know |
+| `subject` | Event object, for example an instance ID | Labels `subject` and `resource`; Alert key part for known event types |
+| `type` | Event type | Alert title, labels `type` and `check`; Alert key part for known event types |
+| `source` | Event source | Label `source`; Alert key part for known event types |
+| `region` | Region | Label `region`; Alert key part for known event types |
+| `status` | Event status | Treated as recovery when it is `0` |
+| `data` | Event content | Label `data` (JSON) |
+| `tags` | Custom tags | Each key-value pair becomes a label with the same name |
+| `specversion` | CloudEvents version | Label `specversion` |
+
+`time` and `datacontenttype` are not read — the alert time is when Flashduty receives the push — and the `tagList` array is not written to labels either.
+
+## Alert key
+
+The Alert Key depends on the event type:
+
+- A fixed event type that Tencent Cloud predefines (`type` such as `cvm:ErrorEvent:DiskReadonly`): computed from `subject`, `type`, `source`, and `region`, so repeated pushes of one event on one instance merge into one alert
+- Any other event: the event `id` is used, so every push opens its own alert
+
+A push whose `status` is `0` counts as recovery and closes the alert with the same Alert Key. Changes to `data` and `tags` do not change the Alert Key of a known event type.
+
+## Status and severity
 <div class="md-block">
   
 All Tencent Cloud EventBridge events correspond to "warning" severity level alerts in Flashduty.
 
 </div>
+
+## Labels
+
+| Label | Source |
+| :--- | :--- |
+| `id` | Event ID `id` |
+| `source` | Event source `source`, not a fixed `tencent` |
+| `type` / `check` | Event type `type` |
+| `subject` / `resource` | Event object `subject` |
+| `region` | Region `region` |
+| `specversion` | CloudEvents version |
+| `data` | JSON of the event content `data` |
+| Keys in `tags` | Custom tags, each key-value pair written as a label with the same name |
+
+## Troubleshooting
+
+- **An alert does not recover**: only a push whose `status` is `0` counts as recovery; every other value counts as a trigger
+- **Every event opens a new alert**: when `type` is not one of the event types Tencent Cloud predefines, the Alert Key is the event `id`, so each push is a new alert
+- **Custom tags are missing**: only the key-value pairs in the `tags` object become labels; the `tagList` array is not read
+- **Flashduty returns a parameter error**: an unknown event type without an `id` cannot produce an Alert Key
+- **The alert title is the event type**: the title is always `type`, and the event object is in the `subject` label; use an [alert processing pipeline](/en/on-call/integration/alert-integration/alert-pipelines) to rewrite it when you need a clearer title

@@ -7,7 +7,7 @@ keywords: ["query results", "value fields", "label fields", "additional informat
 Table-shaped queries for MySQL, PostgreSQL, Oracle, ClickHouse, Elasticsearch, SLS, and Tencent CLS, as well as **raw log** queries for Loki, VictoriaLogs, SLS, and Tencent CLS, return rows with multiple fields. Use **Value fields** and **Label fields** to assign each field a purpose. Any remaining fields are automatically carried with the alert as additional information.
 
 <Warning>
-The complete field-mapping behavior described on this page requires monit-edge `v0.53.0` or later, especially the `$<query name>.<field name>` convention for query-provided additional information. Upgrade the alert engine to `v0.53.0` or later before using these settings.
+The field mapping on this page requires alert engine `v0.53.0` or later; earlier versions cannot read query-provided additional information in the `$<query name>.<field name>` form.
 </Warning>
 
 ## How fields are classified
@@ -63,6 +63,8 @@ For compatibility with existing rules, if Label fields is empty, every returned 
 | Empty | All non-value fields | None |
 | Explicit selection | Selected fields only | Remaining non-value fields |
 
+In **No data** mode, the label set defines each alert object. If a returned column changes every cycle — a heartbeat timestamp such as `last_seen` — leaving label fields empty makes every cycle create a new alert object, and the object from the previous cycle is reported as missing. Select the stable dimensions as label fields; the changing columns then become additional information.
+
 <Warning>
 Explicitly select label fields for raw log queries. Otherwise, timestamps and raw log content may also become labels and create many unrelated alert instances.
 </Warning>
@@ -98,7 +100,7 @@ You cannot use `$A > 20` in this case. Every field referenced in the expression 
 
 ### Query names
 
-A query name must begin with an English letter and contain only English letters and numbers, such as `A`, `B2`, or `Latency`. `R` and `__all__` are reserved and cannot be used.
+A query name must begin with an English letter and contain only English letters, numbers, and underscores, such as `A`, `B2`, or `log_err`. `R` and `__all__` are reserved and cannot be used. A name containing underscores requires alert engine `v0.68.1` or later.
 
 ## Matching multiple queries
 
@@ -142,23 +144,50 @@ The `$` prefix identifies query-provided fields. A custom field configured on th
 A No data alert carries the additional information from the last successful result for that alert object. If the query has never returned data, no query-provided additional information is available.
 </Note>
 
+<span id="query-fields-as-labels"></span>
+## Sending additional information as alert labels
+
+Additional information reaches On-call with the `__alert_rule_annotation_` prefix, so channel notification templates, escalation rules, and [Alert pipeline](/en/on-call/integration/alert-integration/alert-pipelines) conditions that match ordinary label names (for example `labels.msg`) can't read it. When you need it, use a Go template in the rule's [Additional Labels](/en/monitors/quickstart/quickstart#append-label-syntax) to turn additional information into ordinary labels.
+
+For example, to group error logs by service and still keep the latest log line in notifications:
+
+```sql
+SELECT service, namespace, COUNT(*) AS value,
+       MAX(datetime) AS datetime,
+       MAX_BY(msg, datetime) AS msg,
+       MAX_BY(trace_id, datetime) AS tid
+FROM error_logs
+WHERE datetime >= NOW() - INTERVAL 1 MINUTE
+GROUP BY service, namespace
+```
+
+Select `service` and `namespace` as label fields, so `msg`, `tid`, and `datetime` become additional information. Then configure these additional labels:
+
+```text
+msg      = {{ index $annotations "$A.msg" }}
+tid      = {{ index $annotations "$A.tid" }}
+datetime = {{ index $annotations "$A.datetime" }}
+```
+
+Each service then produces one alert instance, and the `msg`, `tid`, and `datetime` sent to On-call carry the latest log line for that service. Existing notification templates and escalation rules keep working without changes.
+
 ## Query result row limits
 
-Edge limits scheduled alert queries and interactive preview queries separately. The following defaults can be configured independently by the deployer:
+The alert engine limits scheduled alert queries and data preview queries separately. The following defaults can be configured independently by the deployer:
 
-| Scenario | Default limit | Edge parameter | Applies to |
+| Scenario | Default limit | Alert engine parameter | Applies to |
 |----------|---------------|----------------|------------|
 | **Scheduled alert queries** | 1,000,000 rows | `--alerter.alertQueryMaxRows` | Main, recovery, and related queries |
-| **Data preview queries** | 1,000 rows | `--alerter.previewMaxRows` | Data source queries and rule editor previews |
+| **Data preview queries** | 3,000 rows | `--alerter.previewMaxRows` | Data source queries and rule editor previews |
 
 A data source can impose a stricter limit. For example, raw log queries for SLS, Tencent CLS, Loki, and VictoriaLogs allow at most 100 configured rows. The effective limit is the lower of the scenario limit and the data-source-specific limit.
 
 When a query exceeds its effective limit, it fails with `too many rows`. Monitors does not return a partial result or evaluate alerts with truncated data.
 
-The query preview table on the rule editor page is paginated. It shows 100 rows per page by default, with options of 100 / 200 / 500. The paginator is hidden when the results fit on one page. This pagination affects display only and is independent of the Edge `--alerter.previewMaxRows` limit — a query that exceeds the Edge limit still fails with `too many rows`.
+The query preview table on the rule editor page is paginated. It shows 100 rows per page by default, with options of 100 / 200 / 500. The paginator is hidden when the results fit on one page. This pagination affects display only and is independent of the alert engine `--alerter.previewMaxRows` limit — a query that exceeds the alert engine limit still fails with `too many rows`.
 
 <Warning>
-Increasing the Edge row limit does not disable safeguards for response bytes, field size, or total result values. High-cardinality Prometheus queries and large SQL results can still fail on another resource limit.
+Increasing the alert engine row limit does not disable safeguards for response bytes, field size, or total result values. High-cardinality Prometheus queries and large SQL results can still fail on another resource limit.
 </Warning>
 
 Aggregate in the data source instead of letting a single rule query return many rows:

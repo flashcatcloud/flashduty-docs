@@ -3,16 +3,18 @@ title: "SLS"
 description: "Configure alert rules for Alibaba Cloud Log Service (SLS) data sources"
 ---
 
-Monitors retrieves data through SLS SQL query interface (GetLogsV3) and triggers alerts based on query results.
+Monitors retrieves data through SLS SQL queries or raw log search and triggers alerts based on query results.
 
 ## Core concepts
 
 | Config Item | Description |
 |--------|------|
-| **Query Language** | Uses SLS SQL syntax |
+| **Query Language** | Uses SLS SQL syntax; a search statement without SQL returns log rows through raw log search |
 | **Required Parameters** | Each query must specify `sls.project` and `sls.logstore` |
 | **Time Range** | Controlled by API parameters; no need to write `WHERE __time__ > ...` in SQL |
 | **Field Processing** | `__source__` and `__time__` fields are ignored by default |
+
+A search statement without SQL returns log rows through **raw log search**, and each row can become an alert object. Configure label fields and value fields for this query too, as described in [Query result field mapping](/en/monitors/alert-rules/query-result-fields); `sls.lines` applies only to raw log search.
 
 ## Threshold evaluation mode
 
@@ -29,7 +31,7 @@ This mode is suitable for scenarios requiring threshold comparison on aggregated
    - `sls.project`: (Required) Project name.
    - `sls.logstore`: (Required) Logstore name.
    - `sls.timespan.value`: (Optional) Time span value, default is 15.
-   - `sls.timespan.unit`: (Optional) Time span unit, supports `s` (seconds), `m` (minutes), `h` (hours), `d` (days). Default is `m`.
+   - `sls.timespan.unit`: (Optional) Time span unit, supports `s` (seconds), `m` (minutes), and `h` (hours); defaults to `m`. The time window is at most 6 hours, so any positive value in `d` (days) exceeds the limit.
 3. **Field Mapping**:
    - **Value fields**: Select `error_cnt` for threshold evaluation.
    - **Label fields**: Select `host` to identify the alert object. After you select label fields, other non-value fields are carried with the alert as additional information.
@@ -44,12 +46,7 @@ Monitors runs the SLS query for the configured time range, distinguishes alert o
 
 ### Recovery logic
 
-| Strategy | Description |
-|------|------|
-| **Auto Recovery** | When values no longer satisfy any alert threshold, automatically recovers |
-| **Specific Recovery Condition** | Configure recovery expression (for example, `$A.error_cnt < 5`) |
-| **Recovery Query** | Independent SQL for recovery evaluation, supports `${label_name}` variables; the Go template `{{ $labels.<label_name> }}` is also accepted and requires monit-edge `v0.75.4` or later |
-| **Manual Close** | Keep the alert active until it is closed manually |
+See [Alert recovery](/en/monitors/quickstart/quickstart#alert-recovery) for the recovery options. A recovery query is a separate SQL statement; it supports `${label_name}` variables and Go templates such as `{{ $labels.<label_name> }}` (alert engine `v0.75.4` or later).
 
 ## Data exists mode
 
@@ -65,24 +62,24 @@ This mode is suitable for scenarios where filter logic is written directly in SQ
 2. **Query Parameters**: Same as above, need to configure `sls.project` and `sls.logstore`.
 3. **Evaluation Rules**: As long as query returns data, triggers alert.
 
-### Pros and cons analysis
-
-| Type | Description |
-|------|------|
-| **Pros** | Leverages SLS server-side computing power, reducing data transmission |
-| **Cons** | Cannot differentiate multi-level alerts |
+Data exists mode cannot distinguish alert levels; use threshold evaluation when you need levels.
 
 ### Recovery logic
 
-- **Recovery When Data Disappears**: When query result is empty, determines recovery
-- **Recovery Query**: Supports configuring additional query statements
-- **Manual Close**: Keep the alert active until it is closed manually
+See [Alert recovery](/en/monitors/quickstart/quickstart#alert-recovery) for the recovery options.
 
 ## No data mode
 
 This mode is used to monitor scenarios where "data is expected but actually missing".
 
-SLS does not support per-series no-data detection. Only "**Alert when all queries return no data**" is available; "Alert if previously found data is now missing" is not supported.
+SLS offers two no-data conditions; enable either one, or both as you need:
+
+| Condition | Fires when | Recovery |
+|------|----------|----------|
+| **Alert if previously found data is now missing** | Evaluated per series: that series returned data before and is missing now | Choose **Close automatically when data reappears**, **Close automatically after data recovers or the timeout elapses** (fill in **Auto-close time**, in seconds, minimum 1), or **Manual close only** |
+| **Alert when all queries return no data** | All queries return empty results for N consecutive checks, where N comes from the **Trigger condition** shared by the tab | Fixed to **recover automatically once any query returns data again**; not configurable |
+
+Among log-service data sources only Tencent Cloud CLS lacks the per-series condition; see [Tencent Cloud CLS](/en/monitors/alert-rules/tencent-cls).
 
 ### Configuration
 
@@ -91,26 +88,11 @@ SLS does not support per-series no-data detection. Only "**Alert when all querie
      ```sql
      * | SELECT host, max(__time__) as last_seen GROUP BY host
      ```
-2. **Evaluation Rules**: The alert fires when all queries return empty results for N consecutive checks. N comes from the **Trigger condition** shared by the tab.
-
-### Existing rules with per-series detection enabled
-
-If an existing SLS rule has per-series no-data detection enabled, opening its edit page turns that condition off automatically; the change takes effect when you save. The rule does not change unless you open the edit page.
-
-- If the rule has other enabled conditions (threshold evaluation, data exists), you can save directly.
-- If this was its only condition, enable at least one condition before saving.
-
-Switch to "Alert when all queries return no data" and make sure at least one condition is enabled before saving.
+2. **Evaluation Rules**: Enable a condition from the table above. With "Alert when all queries return no data", N comes from the **Trigger condition** shared by the tab; with "Alert if previously found data is now missing", each series is evaluated on its own and you can also set the recovery mode from the table.
 
 ### Recovery logic
 
-The **recovery mode** of "Alert when all queries return no data" is not configurable. The engine fixes it to **Recovers automatically once any query returns data again**, shown as read-only text in the UI:
-
-| Recovery mode | Description |
-|------|------|
-| `Recovers automatically once any query returns data again` | A fixed value, not an option; there is no dropdown for it in the UI |
-
-The former recovery-mode dropdown (`End automatically when data reappears` / `End when data reappears or the timeout expires` / `Manual close only`) exists only in the per-series card. So it isn't available for SLS. The only configurable items shared by the conditions on the no-data tab are the trigger and recovery settings (`Trigger mode`, `Trigger condition`, `Recovery condition`).
+The recovery mode of "Alert when all queries return no data" is not configurable. It is fixed to **recover automatically once any query returns data again** and shown as read-only text.
 
 ## Advanced configuration
 
@@ -125,7 +107,9 @@ Default queries data from the last 15 minutes. Adjustable through parameters:
 | Parameter | Description |
 |------|------|
 | `sls.timespan.value` | Time span value, like `60` |
-| `sls.timespan.unit` | Time unit: `s` (seconds), `m` (minutes), `h` (hours), `d` (days) |
+| `sls.timespan.unit` | Time unit: `s` (seconds), `m` (minutes), `h` (hours); the console also offers `d` (days), but any positive value exceeds the 6-hour limit |
+
+The time window is at most 6 hours. A query over the limit fails during preview or evaluation with `sls raw query range must be positive and at most 6h0m0s`; the rule itself can still be saved.
 
 <Warning>
 Do not use `__time__` for filtering in SQL; the engine automatically sets time range based on parameters.
@@ -139,7 +123,7 @@ In raw log search mode, `sls.lines` controls the maximum number of log rows retu
 |------|------|
 | **New rules** | Defaults to `1` — only the latest row in the time window is returned |
 | **Valid range** | An integer between 1 and 100 |
-| **Empty** | Means this rule has never had this setting, so Edge falls back to its old default of 100 rows |
+| **Empty** | Means this rule has never had this setting, so alert engine falls back to its old default of 100 rows |
 | **Out of range or not an integer** | Explicit validation error on save (prompts for an integer between 1 and 100); never silently corrected |
 
 Applies to raw log search only. Aliyun ignores this setting when the query contains SQL.

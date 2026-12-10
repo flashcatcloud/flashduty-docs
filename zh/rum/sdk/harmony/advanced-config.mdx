@@ -42,9 +42,7 @@ const config = new ConfigurationBuilder('<CLIENT_TOKEN>', 'production')
 | `setVerbose(enabled)` | boolean | `false` | 输出 SDK 内部 HiLog，日志标签为 `Flashcat` |
 
 <Note>
-这三个参数与 Android、iOS、Flutter SDK 同名同值，调优结论可以跨平台直接套用。
-
-SDK 0.5.0 起，`setBatchUploadFrequencyMs(5000)` 由 `setUploadFrequency(UploadFrequency.RARE)` 取代。同时两个默认值有变化：上传间隔由 5 秒改为 2 秒、批次时长由 5 秒改为 10 秒，均与其他平台对齐。
+这三个参数在 Android、iOS、Flutter SDK 中名称和可选档位一致，调优结论可以跨平台直接套用。
 </Note>
 
 <Note>
@@ -53,36 +51,18 @@ SDK 0.5.0 起，`setBatchUploadFrequencyMs(5000)` 由 `setUploadFrequency(Upload
 
 ### 降低上传对业务请求的影响
 
-如果应用自身有延迟敏感的网络请求（如登录、下单、密钥申请），并且运行在上行带宽较窄的网络上，SDK 的上传可能与业务请求争抢上行链路，表现为业务请求耗时的长尾（P95）升高，且时好时坏。
-
-这种情况下把上面三个参数一起下调，改变的是上传的时间分布——上传次数更少、单次更分散：
-
-```ts
-const config = new ConfigurationBuilder('<CLIENT_TOKEN>', 'production')
-  .useSite(FlashcatSite.CN)
-  .setUploadFrequency(UploadFrequency.RARE)          // 上传周期间隔：默认 AVERAGE 2 秒 → RARE 5 秒
-  .setBatchSize(BatchSize.LARGE)                     // 批次收集时长：默认 MEDIUM 10 秒 → LARGE 35 秒
-  .setBatchProcessingLevel(BatchProcessingLevel.LOW) // 单周期连发批次上限：默认 MEDIUM 20 → LOW 1
-  .build();
-```
-
-<Tip>
-这三个参数只改变上传时机，不减少任何事件，也不影响看板上的任何数据维度——如果不希望牺牲数据，只调它们即可。`BatchSize.LARGE` 还有额外收益：批次越大压缩率越好，上行字节数会略降。
-</Tip>
-
-<Note>
-调优结论可跨平台套用，仅 iOS 的 `batchProcessingLevel = .low` 为 5 批次/周期（HarmonyOS 与 Android 为 1），方向一致、降幅略小。参见 [Android SDK 性能影响](/zh/rum/sdk/android/performance-impact) 与 [iOS SDK 性能影响](/zh/rum/sdk/ios/performance-impact)。
-</Note>
+如果应用自身有延迟敏感的网络请求，且运行在上行带宽较窄的网络上，把上传周期、批次时长和单周期批次上限一起下调即可。这三个参数只改变上传的时间分布，不减少任何事件；`BatchProcessingLevel.LOW` 在 HarmonyOS 和 Android 上为每周期 1 批，iOS 上为 5 批。完整的取舍分析见 [iOS SDK 性能影响](/zh/rum/sdk/ios/performance-impact#降低上传对业务请求的影响)。
 
 HarmonyOS SDK 在其他平台需要额外关闭的几项上天然没有开销，无需也无法配置：
 
 | 能力 | 其他平台 | HarmonyOS SDK |
 |------|----------|---------------|
-| Vitals 采集 | Android / iOS 默认每 500 毫秒采集 | 不采集 |
 | 长任务追踪 | Android / iOS 默认开启 | 不产生 `long_task` 事件 |
 | SDK 内部遥测 | Android / iOS 默认 20% 采样 | 无内部遥测上报 |
 | 用户交互追踪 | Android / iOS 默认开启，需显式关闭 | `setTrackUserInteractions` 默认即为 `false` |
 | 上报压缩 | Web 需显式开启 | body 超过 512 字符时自动压缩，不可配 |
+
+页面性能指标与 Android、iOS 一样默认每 500 毫秒采样一次，可用 [`setVitalsUpdateFrequency()`](#rum-config) 调低频率或关闭。
 
 如果事件量本身偏大，可以用 [事件过滤](#事件过滤和脱敏) 的 `setEventMapper` 丢弃指定的噪音事件（返回 `null` 即丢弃），侵入性小于改业务打点代码。
 
@@ -102,6 +82,10 @@ HarmonyOS SDK 在其他平台需要额外关闭的几项上天然没有开销，
 如果初始化时使用 `TrackingConsent.PENDING`，SDK 会将事件写入单独的本地缓冲区，但在同意状态更改为 `GRANTED` 之前不会发送；变更为 `GRANTED` 后缓冲数据自动迁移并上传，变更为 `NOT_GRANTED` 则清空缓冲。
 </Info>
 
+<Tip>
+需要先征得用户同意的应用，建议在 `AbilityStage.onCreate` 中以 `TrackingConsent.PENDING` 初始化 SDK，用户同意后调用 `Flashcat.setTrackingConsent(TrackingConsent.GRANTED)`。这样首次启动的[应用启动耗时](/zh/rum/sdk/harmony/data-collection#app-launch)也能记录；用户拒绝时调用 `setTrackingConsent(TrackingConsent.NOT_GRANTED)`，缓冲的数据会被清空。等用户同意后才初始化 SDK 时，那次启动不上报启动耗时。
+</Tip>
+
 ### 应用是同意状态的唯一权威
 
 **每次启动都以您传给 `Flashcat.initialize` 的值为准。** SDK 不会用历史状态覆盖它——这一点与 Android、iOS SDK 完全一致。您的应用负责保存用户的选择，并在每次初始化时传回给 SDK。
@@ -112,9 +96,9 @@ HarmonyOS SDK 在其他平台需要额外关闭的几项上天然没有开销，
 
 同意状态同时会被持久化到本地，但**只服务于一个用途**：后台上传使用的 `WorkSchedulerExtensionAbility` 是独立进程，它面前没有用户、也拿不到应用的判断，只能读取主进程最后一次记录的决定。详见[后台和延迟上传](#后台和延迟上传)。
 
-撤销授权时（变更为 `NOT_GRANTED`），SDK 不仅清空未发送的 pre-consent 缓冲区，还会**删除已经落盘、尚未上传的批次**。0.2.0 及更早版本只清空缓冲区，已采集批次仍会在恢复授权后发出。
+撤销授权时（变更为 `NOT_GRANTED`），SDK 不仅清空未发送的 pre-consent 缓冲区，还会**删除已经落盘、尚未上传的批次**。
 
-`0.3.2` 起，撤销授权还会删除用于[崩溃归因](/zh/rum/sdk/harmony/data-collection#崩溃归因)的本地 view 快照。该快照是一份完整的 view 事件，包含用户 ID、姓名、邮箱和自定义上下文，与已采集批次同样敏感。
+撤销授权还会删除用于[崩溃归因](/zh/rum/sdk/harmony/data-collection#崩溃归因)的本地 view 快照。该快照是一份完整的 view 事件，包含用户 ID、姓名、邮箱和自定义上下文，与已采集批次同样敏感。
 
 ### 设置与更改同意状态
 
@@ -136,6 +120,7 @@ Flashcat.setTrackingConsent(TrackingConsent.GRANTED);
 Trace header 也受同意状态控制。只有状态为 `GRANTED` 时，SDK 才会向请求注入可关联的 `traceparent` 和 `tracestate`。
 </Warning>
 
+<span id="rum-config"></span>
 ## RUM 配置
 
 RUM 配置通过 `RumConfigurationBuilder` 创建，并传给 `FlashcatRum.enable()`。
@@ -161,14 +146,14 @@ FlashcatRum.enable(
 | `new RumConfigurationBuilder(applicationId)` | string | 必填 | RUM 应用 ID，写入 `application.id` |
 | `setSessionSampleRate(rate)` | number | `100` | 会话采样率，取值范围按百分比理解；`100` 表示全部采集，`0` 表示不采集事件 |
 | `setTrackUserInteractions(enabled)` | boolean | `false` | 控制 `FlashcatRum.trackTap()` 是否记录 tap action |
-| `setTrackNavigation(enabled)` | boolean | `false` | 控制 `FlashcatRum.startViewTracking()` 是否注册 ArkUI `routerPageUpdate` 监听 |
+| `setTrackNavigation(enabled)` | boolean | `false` | 控制 SDK 是否注册 ArkUI `routerPageUpdate` 监听，把 `router` 页面记录为视图 |
 | `setTrackNetworkRequests(enabled)` | boolean | `false` | 控制 Trace 发布的网络生命周期是否转换为 RUM resource |
 | `setTrackErrors(enabled)` | boolean | `true` | 控制是否**自动**采集未捕获错误和未处理的 Promise rejection |
-| `setTrackFrustrations(enabled)` | boolean | `false` | 保留开关；当前版本尚未生成 frustration 事件 |
 | `setEventMapper(mapper)` | function | `null` | 在事件写入磁盘前修改或丢弃 view、action、error、resource 事件 |
+| `setVitalsUpdateFrequency(frequency)` | `VitalsUpdateFrequency` | `VitalsUpdateFrequency.AVERAGE` | [页面性能指标](/zh/rum/sdk/harmony/data-collection#view-vitals)的内存和 CPU 采样周期：`FREQUENT` 100 毫秒 / `AVERAGE` 500 毫秒 / `RARE` 1 秒。`NEVER` 关闭内存、CPU 和帧的全部采集，不影响应用启动耗时。需要 SDK 0.8.0 及以上 |
 
 <Note>
-`setTrackErrors(false)` 只关闭**自动**错误采集。崩溃不受影响：启用 Crash 模块后，未捕获异常仍按 `JsCrashPolicy` 持久化、计数，并作为 `is_crash` error 回放到崩溃发生的那个会话；手动调用的 `addError` 属于应用的显式意图，同样照常上报。如需连这两类一起过滤，请使用 `setEventMapper()`。
+`setTrackErrors(false)` 只关闭**自动**错误采集。崩溃不受影响：启用 Crash 模块后，未捕获异常仍按 `JsCrashPolicy` 计入崩溃并以 `is_crash` error 上报到崩溃发生的那个会话（`REPORT_AND_CONTINUE` 当场上报，退出类策略在下次启动时回放）；手动调用的 `addError` 属于应用的显式意图，同样照常上报。如需连这两类一起过滤，请使用 `setEventMapper()`。
 </Note>
 
 ### 事件过滤和脱敏
@@ -207,7 +192,7 @@ const rumConfig = new RumConfigurationBuilder('<APPLICATION_ID>')
 
 ## 远程配置
 
-HarmonyOS SDK 0.6.0 起，会话采样率可以在控制台 **应用管理 → 远程配置** 页签在线调整，无需改代码、重新发版。该功能默认关闭，需要在初始化时开启：
+会话采样率可以在控制台 **应用管理 → 远程配置** 页签在线调整，无需改代码、重新发版。该功能默认关闭，需要在初始化时开启：
 
 ```ts
 import { FlashcatRum, RumConfigurationBuilder } from '@flashcatcloud/rum';
@@ -223,17 +208,50 @@ FlashcatRum.enable(
 开启后的行为：
 
 - SDK 在启动时与每次新建会话时各请求一次配置，拿到的配置对**下一个新会话**生效，进行中的会话不受影响；请求不会阻塞会话创建。
-- 采样率**跨过 0**（由 0 调为非 0，或由非 0 调为 0）时当前会话会立即结束，由新配置重新抽样，紧急关停或重新开启不必等会话自然轮换；其余变化都等到下一个新会话。（协议预留的「立即生效」也会提前结束会话，但当前控制台版本尚不支持选择它。）
+- 采样率**跨过 0**（由 0 调为非 0，或由非 0 调为 0）时当前会话会立即结束，由新配置重新抽样，紧急关停或重新开启不必等会话自然轮换；其余变化都等到下一个新会话。
 - 下发的值会持久化到本地，冷启动后的第一个会话即按上次下发的配置抽样；从未成功拿到过配置、或控制台停用了远程配置时，恢复使用初始化时的 `setSessionSampleRate`。
-- 请求失败、超时或响应无法识别时，沿用已生效的值，不会清空；SDK 约 5 秒后重试一次、再约 60 秒后重试一次（两次都带 ±20% 抖动），之后等到下一个新会话或下次启动才再请求。
-- HarmonyOS SDK 只读取**会话采样率**、**异常会话补采**（`sessionOnError`，SDK 0.7.0 起）与**自定义配置项**三项，其余配置项不生效。没有 Session Replay，回放与 Trace 相关的开关不会在 HarmonyOS 应用里出现。
-- 异常补采与初始化时的 `setSessionOnError` 是同一个开关：控制台下发的值覆盖初始化值，对之后抽样的会话生效；早于 0.7.0 的 SDK 忽略该字段，补采仍由初始化决定。
+- 请求失败、超时或响应无法识别时，沿用已生效的值，不会清空；SDK 会短暂重试两次，之后等到下一个新会话或下次启动才再请求。
+- HarmonyOS SDK 只读取**会话采样率**、**错误会话补充采集**（`sessionOnError`）与**自定义配置项**三项，其余配置项不生效。没有 Session Replay，回放与 Trace 相关的开关不会在 HarmonyOS 应用里出现。
+- 异常补采与初始化时的 `setSessionOnError` 是同一个开关：控制台下发的值覆盖初始化值，对之后抽样的会话生效。
 
 被异常补采保留的会话上报的会话采样率为 `0`，并带 `session.sampled_for_error: true` 标记；没有报错的候选会话不会上传、不产生费用。筛选方式见[数据查询语法指南](/zh/rum/explorer/data-query)中的 `session_sampled_for_error`。
 
 <Note>
 私有化部署时配置接口位于 RUM 上报地址旁的 `/api/v2/rum/config` 路径（如上报地址是 `https://host/api/v2/rum`，配置接口就是 `https://host/api/v2/rum/config`）。使用 `setCustomEndpoint()` 时，请确认网关放行了该路径。
 </Note>
+
+### 在应用内覆盖抽样结果
+
+如果需要保证某些用户的会话一定被采集（例如内部测试账号、正在排查问题的用户），可以通过 `setBeforeSampling` 在每次抽样前给出最终采样率。回调返回 `undefined` 表示沿用传入的值；返回值不在 0 到 100 之间或回调抛出异常时，同样沿用传入的值，不会影响采集。
+
+```ts
+import { FlashcatRum, RumConfigurationBuilder, BeforeSamplingContext } from '@flashcatcloud/rum';
+
+FlashcatRum.enable(
+  new RumConfigurationBuilder('<APPLICATION_ID>')
+    .setRemoteConfigurationEnabled(true)
+    .setBeforeSampling((context: BeforeSamplingContext): number | undefined => {
+      // context.sessionSampleRate 是控制台（或初始化）给出的采样率，0–100
+      // context.custom 是控制台「自定义配置」里发布的键值，未发布时为 null
+      return isInternalTester() ? 100 : undefined;
+    })
+    .build()
+);
+```
+
+回调在每个新会话抽样前同步调用；控制台下发新配置时也会再调用一次，用来判断是否要结束当前会话。因此回调应当快速、无副作用，对相同输入返回相同结果，也不要在回调里上报 RUM 事件（回调运行期间的上报和会话操作会被忽略）。已经开始的会话不会被重新抽样。
+
+对于已经在运行的应用，也可以随时调用 `setForcedSession()`，从当前会话起强制采集该用户的所有会话，直到进程结束；下次启动需要重新调用：
+
+```ts
+import { GlobalRumMonitor } from '@flashcatcloud/rum';
+
+GlobalRumMonitor.get().setForcedSession();
+```
+
+按用户 ID 分桶等更多写法见 [采样最佳实践](/zh/rum/best-practices/sampling)。
+
+### 读取控制台的自定义配置
 
 自定义配置项通过 `GlobalRumMonitor.get().getRemoteConfig()` 读取，返回已解析好的对象；未开启远程配置、控制台未设置该项，或尚未拿到配置时返回 `null`：
 
@@ -303,7 +321,7 @@ Flashcat.getInstance().setUserInfo({
 
 ## Trace 配置
 
-Trace 模块负责生成 W3C `traceparent` 和 `tracestate`，并把生成的 trace id 和 span id 关联到 RUM resource 的 `_dd.trace_id` 和 `_dd.span_id` 字段。`tracestate` 会携带 Datadog vendor entry：`dd=s:{0|1};o:rum`。
+Trace 模块负责生成 W3C `traceparent` 和 `tracestate`，并把生成的 trace id 和 span id 关联到 RUM resource 的 `_dd.trace_id` 和 `_dd.span_id` 字段。
 
 ```ts
 import {
@@ -328,6 +346,7 @@ FlashcatTrace.enable(
 当前 `setFirstPartyHosts()` 只由 `FlashcatHttp` 包装器使用。`rcp` 拦截器本身就是每个 session 的显式接入点，因此添加拦截器的 session 会对其请求注入 Trace header。请求已带有 `traceparent` 时，SDK 不会覆盖已有 Trace 上下文；已有 `tracestate` 会保留其他 vendor，并把更新后的 `dd=` 成员放在最前。
 </Note>
 
+<span id="crash-config"></span>
 ## 崩溃采集配置
 
 Crash 模块提供两条采集路径：
@@ -363,9 +382,10 @@ FlashcatCrash.enable(
 | `setCrashLoopThreshold(threshold)` | number | `3` | 滚动窗口内第 N 次崩溃禁止再次重启，最多允许 N-1 次恢复重启；小于 `1` 的值按 `1` 处理 |
 | `setCrashLoopWindowMs(windowMs)` | number | `60000` | 统计可恢复崩溃的滚动窗口，单位为毫秒；小于 `1` 的值按 `1` 处理 |
 | `setCrashLoopCooldownMs(cooldownMs)` | number | `300000` | 已触发保护后，重置持久化记录所需的无崩溃时长，单位为毫秒；小于 `1` 的值按 `1` 处理 |
+| `setTrackMainThreadJank(enabled)` | boolean | `true` | 把系统上报的[主线程卡顿](/zh/rum/sdk/harmony/data-collection#main-thread-jank)作为非崩溃 error 上报。API 15 及以上的设备上，SDK 会设置进程级的卡顿采样配置（只采调用栈，每个进程最多 3 次），可能覆盖应用自己的设置。需要 SDK 0.8.0 及以上 |
 
 <Warning>
-从 `0.2.0` 开始，默认策略由旧版的进程存活行为改为 `REPORT_THEN_EXIT`。仅初始化旧版 SDK 会在未捕获 ArkTS 异常后抑制宿主应用退出，使应用在业务状态未定义的情况下继续运行。新默认行为会同步保存崩溃并恢复平台退出语义。如需恢复旧行为，请显式设置 `JsCrashPolicy.OBSERVE_ONLY`，并确认保留受损进程符合您的业务预期。
+默认策略 `REPORT_THEN_EXIT` 会在未捕获 ArkTS 异常后退出进程。如需让应用继续运行，请显式设置 `JsCrashPolicy.REPORT_AND_CONTINUE`（崩溃仍计入崩溃率）或 `JsCrashPolicy.OBSERVE_ONLY`（不计入崩溃），并确认保留受损进程符合您的业务预期。
 </Warning>
 
 ### `REPORT_THEN_EXIT`
@@ -378,9 +398,17 @@ SDK 会同步持久化崩溃记录，检查持久化的崩溃循环保护，然�
 
 如果无法启用恢复、无法持久化循环记录、保护被触发、无法把记录标记为可恢复，或重启请求失败，SDK 会降级为退出。
 
+### `REPORT_AND_CONTINUE`
+
+需要 SDK 0.7.2 及以上。SDK 会把异常作为崩溃（`error.is_crash: true`）实时上报到当前会话，计入该 view 的崩溃数，然后让进程继续运行。该策略不会退出或重启进程，也不写入待处理崩溃记录，下次启动不会回放。
+
+该策略不受 `setTrackErrors(false)` 影响。同一次异常随后产生的 `hiAppEvent.APP_CRASH` 不会重复上报。
+
+当应用有意保持进程存活（例如同时接入了其他崩溃上报工具的 JS 崩溃保护），又需要这类崩溃计入崩溃率时，使用该策略。与 `OBSERVE_ONLY` 一样，未捕获异常可能已经使应用处于损坏或不一致的业务状态。
+
 ### `OBSERVE_ONLY`
 
-SDK 会异步上报异常并让当前进程继续运行。该策略恢复 `0.2.0` 之前的存活行为，不会退出或重启进程。事件循环可能仍能响应，但未捕获异常可能已经使应用处于损坏或不一致的业务状态。
+SDK 会异步上报异常并让当前进程继续运行。该策略不会退出或重启进程。事件循环可能仍能响应，但未捕获异常可能已经使应用处于损坏或不一致的业务状态。
 
 ### 崩溃循环保护
 
@@ -413,11 +441,12 @@ export default class EntryAbility extends UIAbility {
 
 | 故障类型 | 采集和策略行为 |
 |----------|----------------|
-| 主线程上未捕获的 ArkTS 同步或异步异常 | 实时采集；应用所选 `JsCrashPolicy`，包括同步持久化和可选重启 |
+| 主线程上未捕获的 ArkTS 同步或异步异常 | 实时采集；应用所选 `JsCrashPolicy`：同步持久化后退出或重启，或在进程继续运行时上报 |
 | 未处理的 Promise rejection | 作为普通非崩溃 RUM error 上报，`error.source_type: promise`；进程不会退出，也不应用崩溃策略 |
 | TaskPool 或 Worker 抛出异常 | 不会到达 error observer，不会导致宿主进程退出，不属于崩溃策略覆盖范围 |
 | Native C/C++ 信号崩溃 | JS 崩溃策略无法阻止或重启；仅在后续启动时通过 `hiAppEvent.APP_CRASH` 采集 |
-| `APP_FREEZE` | 仅通过 `hiAppEvent.APP_FREEZE` 在后续启动时采集 |
+| `APP_FREEZE` | 仅通过 `hiAppEvent.APP_FREEZE` 在后续启动时采集；应用在后台时系统不产生该事件 |
+| 主线程卡顿 | 进程存活时通过 `hiAppEvent.MAIN_THREAD_JANK` 实时采集，作为非崩溃 error 上报 |
 
 <Warning>
 请在 `Flashcat.initialize()` 后尽早启用 RUM 和 Crash。JS 崩溃策略的传递不依赖启用顺序：Crash 会把策略推送给 RUM，RUM 启动时也会主动读取策略，因此先启用任一模块都能激活策略。仍建议先调用 `FlashcatRum.enable()`，再调用 `FlashcatCrash.enable()`，以便立即回放上一次启动留下的待处理崩溃记录。Crash 事件需要通过 RUM 管道发布。
@@ -465,6 +494,10 @@ async onWorkStart(workInfo: workScheduler.WorkInfo): Promise<void> {
 不要在扩展进程里调用 `Flashcat.initialize()`。它会用您传入的字面值覆盖持久化的同意状态，从而在用户已经撤销授权后仍然上传数据。`setTrackingConsent` 在扩展进程中也会被忽略并打印错误日志。
 </Warning>
 
+<Warning>
+SDK 把事件和同意记录存放在传给 `initialize` / `initializeForDeferredUpload` 的 context 对应的 `filesDir` 下。主进程与扩展进程必须使用同一模块的 context：主进程使用 AbilityStage 或 UIAbility 的 `this.context`，扩展进程使用在同一模块中声明的 `WorkSchedulerExtensionAbility` 的 `this.context`，不要使用 `getApplicationContext()`。context 不一致时，扩展进程看不到应用待上传的数据和同意决定，延迟上传会静默地什么都不做；数据仍会在下次启动应用时上传。
+</Warning>
+
 ## 上传 HarmonyOS 崩溃符号
 
 如需在控制台还原混淆后的 ArkTS 栈和 Native `.so` 栈，请使用 `@flashcatcloud/hvigor-plugin` 上传构建产物。
@@ -495,7 +528,7 @@ npm install -D @flashcatcloud/hvigor-plugin
 ```
 
 <Warning>
-请使用 **0.1.5 及以上**版本（0.1.4 已从 npm 撤回，装不到）。0.1.3 在注册上传任务时同时声明了 `assembleHap` 和 `assembleHar` 两个依赖，而一个模块最多只有其中一个，会导致构建直接失败：`Cannot find hvigor task 'assembleHar' in module 'entry'`。
+请使用 **0.1.5 及以上**版本。
 </Warning>
 
 然后在模块的 `hvigorfile.ts` 中注册插件：
@@ -517,7 +550,7 @@ export default {
 ```
 
 <Note>
-公有云省略 `endpoint` 时，**hvigor-plugin ≥ 0.1.3** 默认上传到 `https://ci.flashcat.cloud`（**不是** RUM 上报用的 `browser.flashcat.cloud`）。私有化部署请设置环境变量 `FLASHCAT_SOURCEMAP_INTAKE_URL`（协议 + 域名，不带路径；同样需要 ≥ 0.1.3），或传 `endpoint: 'https://rum.example.com'`。旧版 0.1.2 不认 `FLASHCAT_SOURCEMAP_INTAKE_URL`，可显式写 `endpoint`，或设置旧环境变量 `FLASHCAT_ENDPOINT`（0.1.3 起弃用，但仍生效）。`flashcatSymbolUploadPlugin()` 还接受两个可选参数：`buildDir` 和 `pluginVersion`（写入上传请求头 `DD-EVP-ORIGIN-VERSION` 的版本号，默认与插件版本一致）。**0.1.5 起产物目录会自动跟随构建的 product**（`-p product=beta` → `build/beta`），只有产物不在该位置时才需要传 `buildDir`；0.1.3 及更早固定使用 `build/default`，构建非 default product 时会静默扫描到错误的目录。
+公有云省略 `endpoint` 时，**hvigor-plugin ≥ 0.1.3** 默认上传到 `https://ci.flashcat.cloud`（**不是** RUM 上报用的 `browser.flashcat.cloud`）。私有化部署请设置环境变量 `FLASHCAT_SOURCEMAP_INTAKE_URL`（协议 + 域名，不带路径；同样需要 ≥ 0.1.3），或传 `endpoint: 'https://rum.example.com'`。`flashcatSymbolUploadPlugin()` 还接受可选参数 `buildDir`。**0.1.5 起产物目录会自动跟随构建的 product**（`-p product=beta` → `build/beta`），只有产物不在该位置时才需要传 `buildDir`。
 </Note>
 
 发布构建完成后，把上传任务作为一次独立的 hvigor 调用执行：
@@ -529,25 +562,8 @@ FLASHCAT_API_KEY=*** \
 ```
 
 <Warning>
-用环境变量配置插件时，`--no-daemon` 不是可选项。hvigor 默认通过常驻的守护进程构建，该进程**只在创建时拷贝一次环境变量**，之后仅刷新固定白名单（`DEVECO_SDK_HOME`、`OHOS_BASE_SDK_HOME` 及两个增量构建开关）。因此复用守护进程时，插件读到的是**启动那个守护进程的人**的环境变量——可能来自 IDE 构建，也可能来自您上一条命令——而不是您刚敲进去的这份。
-
-失败是静默的：`FLASHCAT_API_KEY` 读不到就跳过上传（只打一行日志），旧的 Key 则会以 401 结束——两种情况构建都照样成功。直接写在 `hvigorfile.ts` 里的值不受影响。
+用环境变量配置插件时必须加 `--no-daemon`：hvigor 守护进程不会重新读取环境变量，否则会静默跳过上传（`FLASHCAT_API_KEY` 读不到）或使用旧 Key（401），两种情况构建都显示成功。直接写在 `hvigorfile.ts` 里的值不受影响。
 </Warning>
-
-插件会向 `{endpoint}/sourcemap/upload` 发送 `multipart/form-data`：
-
-| Header | 值 |
-|--------|----|
-| `DD-API-KEY` | Flashduty API Key，用于解析账号 |
-| `DD-EVP-ORIGIN` | `flashcat-hvigor-plugin` |
-| `DD-EVP-ORIGIN-VERSION` | 插件版本 |
-
-上传事件类型：
-
-| 事件类型 | 表单字段 |
-|----------|----------|
-| `harmony_sourcemap` | `event`、`source_map`、可选 `name_cache` |
-| `harmony_symbol_file` | `event`、`symbol_file` |
 
 <Tip>
 Native 符号依赖 `.so` 的 GNU build-id。HarmonyOS NDK 默认会生成 build-id；如果您的构建链路关闭了该能力，请为 `.so` 增加 `-Wl,--build-id`。
