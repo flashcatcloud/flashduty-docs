@@ -13,7 +13,26 @@ Monitors supports using standard SQL syntax to query MySQL and trigger alerts ba
 | **Field Processing** | All field names are automatically converted to lowercase; please use lowercase letters when configuring |
 | **Time Processing** | Recommended to use `now()`, `unix_timestamp()` and other functions for time filtering |
 
-MySQL alert SQL must be fully determined when saved: the validator rejects any runtime variable in a statement (neither the `${label_name}` placeholder nor the `{{ $labels.<label_name> }}` Go template is accepted, and the same applies to related queries and recovery queries), so such rules cannot be rendered per alert instance.
+Related queries and recovery queries support the `${label_name}` variable and the Go template `{{ $labels.<label_name> }}`. The main query doesn't support variables; a main query containing `${...}` is rejected at save time with `variables are only supported in relate and recovery queries`.
+
+<Warning>
+Variables require alert engine `v0.76.0` or later; if any instance in the cluster serving the rule's datasources is older, saving or enabling the rule is rejected with an error that starts with `MySQL relate or recovery queries with variables require` and names the cluster and the required version. Rules that use no variables are not subject to this version requirement.
+</Warning>
+
+The SQL after variable substitution is only known at runtime, so it can't be pre-checked at save time. The alert engine renders the variables per alert instance and then checks that the rendered text is a read-only query; if it isn't a read-only query, that evaluation run fails.
+
+## Query restrictions
+
+A MySQL rule's SQL must be a single read-only statement. The main query, relate queries, and recovery queries are checked by the same rules, and a rule that breaks them is rejected at save time with an error that starts with the field name, for example `rule config invalid: query(A) expr: …`.
+
+- The statement must start with `SELECT`, `WITH`, `SHOW`, `DESC`, `DESCRIBE`, or `EXPLAIN`; anything else is refused with `MySQL statement must start with SELECT, WITH, SHOW, DESC, DESCRIBE, or EXPLAIN`.
+- `INTO`, `INSERT`, `UPDATE`, and `DELETE` may not appear anywhere in the statement, which is what stops `SELECT … INTO OUTFILE`, `WITH … DELETE`, and `INSERT … SELECT`. The message is `MySQL keyword INTO is not allowed`, with the keyword upper-cased, and the `INSERT(...)` string function is not affected.
+- Only one statement is allowed; more than one returns `multiple MySQL statements are not allowed`.
+- Executable comments are refused with `executable SQL comments are not allowed`. This covers MySQL `/*! … */`, MariaDB `/*M! … */`, and TiDB `/*T! … */`; ordinary `/* … */` comments are fine.
+- `EXPLAIN ANALYZE` is refused with `MySQL EXPLAIN ANALYZE is not allowed`; plain `EXPLAIN` and `DESC` work.
+- A single statement is limited to 16 KB; exceeding it prevents saving with `MySQL expression exceeds 16384 bytes`. This limit is smaller than Prometheus's 64 KB.
+
+This is a lexical read-only policy that stops obvious writes; a read-only datasource account remains the real boundary.
 
 ## Threshold evaluation mode
 
@@ -45,12 +64,7 @@ Monitors distinguishes alert objects by their label fields and evaluates thresho
 
 ### Recovery logic
 
-| Strategy | Description |
-|------|------|
-| **Auto Recovery** | When values no longer satisfy any alert threshold, automatically generates recovery event |
-| **Specific Recovery Condition** | Configure recovery expression (for example, `$A.error_cnt < 5`) |
-| **Recovery Query** | Independent SQL for recovery evaluation; the SQL must be fully determined and cannot use runtime variables |
-| **Manual Close** | Keep the alert active until it is closed manually |
+See [Alert recovery](/en/monitors/quickstart/quickstart#alert-recovery) for the recovery options. A recovery query is a separate SQL statement that supports the `${label_name}` variable and the Go template `{{ $labels.<label_name> }}`. These rules are subject to the same version requirement as above: if any instance in the cluster is older than `v0.76.0`, saving or enabling the rule is rejected.
 
 ## Data exists mode
 
@@ -71,18 +85,11 @@ This mode is suitable for scenarios where filter logic is written directly in SQ
      ```
 2. **Evaluation Rules**: As long as SQL query returns data (Result Set is not empty), triggers alert.
 
-### Pros and cons analysis
-
-| Type | Description |
-|------|------|
-| **Pros** | Leverages MySQL database's computing power for filtering, reducing network transmission |
-| **Cons** | Cannot differentiate multi-level alerts |
+Data exists mode cannot distinguish alert levels; use threshold evaluation when you need levels.
 
 ### Recovery logic
 
-- **Recovery When Data Disappears**: When SQL query result is empty, determines recovery
-- **Recovery Query**: Supports configuring additional query statements to assist in determining recovery status
-- **Manual Close**: Keep the alert active until it is closed manually
+See [Alert recovery](/en/monitors/quickstart/quickstart#alert-recovery) for the recovery options.
 
 ## No data mode
 
@@ -99,16 +106,11 @@ This mode is used to monitor scenarios where "data is expected but actually miss
      GROUP BY probe_id
      ```
 2. **Evaluation Rules**: If a `probe_id` appeared in previous cycles but cannot be found in current and N consecutive cycles, triggers "No Data" alert.
+3. **Field Mapping**: Configure `probe_id` as a **label field**; a column that changes every cycle, such as `last_seen`, must not become a label. See [When label fields is empty](/en/monitors/alert-rules/query-result-fields#when-label-fields-is-empty) for how returned columns are classified when label fields is empty and what that means in No data mode.
 
 ### Recovery logic
 
-A no-data alert's **recovery mode** is configured inside the "Alert if previously found data is now missing" card and decides how that alert ends:
-
-| Recovery mode | Description |
-|------|------|
-| **End automatically when data reappears** | Default. The alert ends automatically once the data reappears |
-| **End when data reappears or the timeout expires** | The alert ends when the data reappears or the automatic close timeout is reached. The timeout is in seconds with a minimum of 1. Available only when the "Alert if previously found data is now missing" mode is enabled |
-| **Manual close only** | The alert stays active until you close it manually |
+See [Alert recovery](/en/monitors/quickstart/quickstart#alert-recovery) for the recovery options.
 
 ## Best practices
 

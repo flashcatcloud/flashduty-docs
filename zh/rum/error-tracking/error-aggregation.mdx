@@ -4,70 +4,55 @@ description: "了解 Flashduty RUM 的异常聚合机制，提高 Issue 定位�
 keywords: ["RUM", "异常追踪", "用户监控", "前端监控"]
 ---
 
-当新错误事件发生时，Flashduty 采用三步聚合策略将错误聚合为 Issue，有效减少需要处理的错误数量。
+Flashduty 将相同原因的错误事件聚合为一个 Issue，减少需要处理的条数。聚合默认开启，无需配置。
 
-## 聚合流程
+## 聚合规则
 
-<Steps>
-  <Step title="指纹匹配">
-    获取错误事件的指纹，并与现有 Issue 的指纹比较
-  </Step>
-  <Step title="自动合并">
-    如果新事件与现有某个 Issue 共享相同指纹，则自动归入该 Issue
-  </Step>
-  <Step title="相似度分析">
-    如果指纹未匹配，则利用机器学习模型分析错误相似度，将事件归入相似度最高的 Issue，或在相似度过低时创建新的 Issue。
+新错误事件按以下顺序归入 Issue：
 
-    <Note>
-    **Android NDK 原生崩溃例外：** NDK 原生崩溃（`source_type` 含 `ndk` 或堆栈中存在应用层原生帧）会跳过此步骤的机器学习相似度分析，完全依赖步骤一的确定性指纹进行聚合。这是因为 NDK 崩溃的错误消息（如 `signal: SIGSEGV`）几乎完全相同，若走相似度分析会将来自不同代码位置的崩溃错误地合并为同一 Issue；而帧感知指纹能够精确区分不同的崩溃点。
+1. 与已有 Issue 的指纹相同，归入该 Issue。
+2. 指纹不同但错误相似，归入最相似的 Issue。相似度只在同一出错位置的 Issue 之间比较。
+3. 没有相似的 Issue，创建新 Issue。
 
-    **Flutter 原生崩溃按真实平台处理：** Flutter 应用上报的原生崩溃 `source` 为 `flutter`，聚合时会按 `source_type`（`ndk`、`android`、`ios`）解析出真实平台。其中 `source_type` 为 `ndk`（或堆栈中存在应用层原生帧）的崩溃与 Android NDK 崩溃一致，同样跳过机器学习相似度分析、使用原生帧指纹聚合；`source_type` 为 `ios` 的崩溃仍走消息指纹，与独立 iOS 应用的行为相同。
-
-    **React Native 原生崩溃与 Flutter 一致：** React Native 应用的原生崩溃 `source` 为 `react-native`，同理会按 `source_type`（`ndk`、`android`、`ios`）解析出真实平台——`ndk`（或堆栈中存在应用层原生帧）的崩溃跳过机器学习相似度分析、使用原生帧指纹聚合；`source_type` 为 `ios` 的崩溃走消息指纹，与独立 iOS 应用的行为相同。JS 错误的 `source_type` 为 `react-native`（或为空），保持 `react-native` 身份参与聚合与 JS 指纹计算。
-
-    **Electron 进程终止事件跳过相似度分析：** Electron 上报的进程终止事件（`error.type` 为 `RenderProcessGone` 或 `ChildProcessGone`）同样跳过机器学习相似度分析，仅按确定性指纹（错误类型 + 消息）聚合。进程终止事件的消息格式统一为 `<process> process gone: <reason>`（例如 `Renderer process gone: killed`），任意两条事件只差一个 token，若走相似度分析会把「进程被杀」与「进程启动失败」等不相关的失败错误地合并进同一 Issue；确定性指纹则按退出原因将它们分开。
-    </Note>
-  </Step>
-</Steps>
+Android NDK 原生崩溃、iOS 崩溃、Electron 进程终止事件（`RenderProcessGone`、`ChildProcessGone`）、Flutter、React Native 应用中的 NDK 崩溃，以及取到了位置的 iOS App Hang、HarmonyOS 冻结 / 卡顿与 Android ANR 只按指纹聚合，不做相似度归并。这类事件的错误消息几乎相同，按相似度归并会把不同位置的崩溃合为一个 Issue。
 
 ## 默认指纹
 
-Flashduty 默认启用异常聚合，无需额外配置即可开始工作。Browser SDK 会自动收集错误数据并进行聚合。
-
-<Tabs>
-  <Tab title="集成 SDK">
-    在 HTML 文件中引入 Flashduty Browser SDK：
-
-    ```html
-    <script src="https://cdn.flashcat.com/rum-browser-sdk.js"></script>
-    ```
-  </Tab>
-  <Tab title="初始化 SDK">
-    初始化 SDK 时，指定应用 ID 和环境：
-
-    ```javascript
-    window.FLASHCAT_RUM.init({
-      applicationId: "rum-application-id",
-      environment: "production",
-      version: "1.0.0",
-    });
-    ```
-  </Tab>
-</Tabs>
-
-### 指纹计算规则
-
-当错误事件没有携带指纹时，Flashduty 基于以下错误属性自动计算指纹：
+当错误事件没有携带指纹时，Flashduty 用以下属性计算指纹。Web 应用接入 SDK 的方法见 [Web SDK 接入](/zh/rum/sdk/web/sdk-integration)。
 
 | 属性 | 说明 |
 |------|------|
 | `service` | 错误发生的服务 |
 | `env` | 错误发生的环境 |
 | `error.type` | 错误的类型分类 |
-| `error.message` | 错误的描述文本。对于 Android NDK 原生崩溃，此分量会附加堆栈中最顶层的应用层原生帧信息，格式为 `<message>\|native:<library>:<symbol+offset>`（例如 `signal: SIGSEGV\|native:libmyapp.so:crash_func+48`）。系统库帧（`libc.so`、`libart.so` 等）和伪映射（`[vdso]`、`[stack]`）会被跳过，以确保同一崩溃位置在不同运行时始终产生相同指纹。 |
+| `error.message` | 错误的描述文本。Android NDK 原生崩溃还会计入堆栈中最顶层的应用层原生帧，系统库帧不参与，因此同一崩溃位置始终聚合为同一 Issue。 |
+| 出错位置 | 仅 Web 的 JS 错误、Android 的 Java/Kotlin 异常、Android ANR、iOS 崩溃与 App Hang、HarmonyOS 冻结 / 卡顿计入，见下文「出错位置」 |
 
 <Tip>
-为提高聚合准确性，Flashduty 会去除堆栈帧中的变量属性，如版本号、ID、日期等动态参数。
+计算指纹时，Flashduty 会忽略堆栈帧中的版本号、ID、日期等动态参数。
+</Tip>
+
+## 出错位置
+
+同一句错误消息可能从互不相关的地方抛出。只按消息聚合，应用里每一处 `Cannot read properties of undefined (reading 'id')` 都会落进同一个 Issue。因此 Flashduty 还把出错位置计入指纹。
+
+位置只保留重新构建后仍然不变的部分：不带行号与列号，不带构建哈希，也不带压缩或混淆后的短名。
+
+| 平台 | 出错位置取什么 | 形如 |
+|------|----------------|------|
+| Web | 堆栈中最靠上、且能定位到脚本的那一帧：脚本文件名加函数名，函数名被压缩成短名时只按脚本名区分。构建哈希、目录层级和查询串被去掉，浏览器扩展与 RUM SDK 自身的埋点帧被跳过 | `index.js:CartPage.render` |
+| Android（Java/Kotlin 异常） | 异常链最内层根因异常的抛出位置，加上其下第一个应用代码帧。R8 混淆后的类名与方法名不参与 | `com.example.chat.SessionStore.require` |
+| iOS 崩溃与 App Hang | 崩溃机制之后的前 5 帧（致命与非致命的 App Hang 都计入）。`pthread_kill`、`abort`、`__cxa_throw` 这类把进程带向终止的帧被跳过；应用入口帧（dyld 调用的 `main`）除非崩溃就发生在它里面，否则也跳过——它位于几乎所有主线程崩溃之下，区分不出任何两次崩溃。每一帧按模块加符号，不带指令地址与符号内偏移：没有符号的应用帧按镜像名加镜像内偏移，没有符号的系统库帧只按库名。不足 5 帧时用堆栈里现有的帧 | `libobjc.A.dylib:objc_msgSend>QuantumApp:ChatCell.layoutSubviews()` |
+| Android ANR | 被阻塞线程的堆栈：跳过 `/apex/`、`/system/`、`/system_ext/`、`/vendor/`、`/odm/`、`/product/` 这类系统库帧与 ART 编译产物（`.odex`、`.vdex`、`.oat`、`.art`），取其中定位到应用代码的那一帧；有符号的帧优先于没有符号的帧 | `base.apk:identity_proof` |
+
+没有符号的应用帧按镜像内偏移区分，这个偏移只在单次构建内稳定，因此同一个 iOS 崩溃在每次发版后都可能变成一个新建的 Issue。
+
+iOS 上已处理的错误不取出错位置：这类消息本身通常说明了原因，不取位置才能让已有 Issue 继续接收它们。Android NDK 原生崩溃也不取，它已按堆栈中最顶层的应用原生帧聚合。取不出稳定位置的错误（例如只有混淆帧的 Android 异常）仍只按类型和消息聚合，也只与同样没有出错位置的 Issue 做相似度归并。
+
+Android ANR 的消息固定是 `Application Not Responding`，HarmonyOS 冻结 / 卡顿的消息也是常量，所以它们只靠出错位置区分：定位到位置的 ANR 与冻结 / 卡顿按位置各成 Issue，不做相似度归并。
+
+<Tip>
+出错位置对本次升级之后首次出现的消息生效。升级前已存在的 Web Issue 与 Android 的 Java/Kotlin 异常 Issue 仍按类型和消息接收错误，相似度归并也仍然覆盖它们，因此这些 Issue 保留原有的状态、负责人和处理历史，不会因为位置进入指纹而重新开一个 Issue。iOS 崩溃与 Android ANR 没有这条保留规则：旧的 iOS Issue 只按信号聚合，旧的 Android ANR Issue 只按固定消息聚合，升级后同一信号、同一类 ANR 都会按出错位置分成多个 Issue。
 </Tip>
 
 ## 自定义指纹
@@ -83,7 +68,7 @@ Flashduty 默认启用异常聚合，无需额外配置即可开始工作。Brow
     在手动报告错误时，通过 `addError` 添加自定义指纹：
 
     ```javascript
-    window.FLASHCAT_RUM.addError(new Error("My error message"), {
+    window.FC_RUM.addError(new Error("My error message"), {
       source: "custom",
       fingerprint: "my-custom-grouping-fingerprint",
     });
@@ -93,9 +78,11 @@ Flashduty 默认启用异常聚合，无需额外配置即可开始工作。Brow
     通过 `beforeSend` 回调动态设置指纹：
 
     ```javascript
-    window.FLASHCAT_RUM.init({
-      applicationId: "rum-application-id",
-      environment: "production",
+    window.FC_RUM.init({
+      applicationId: "<YOUR_APPLICATION_ID>",
+      clientToken: "<YOUR_CLIENT_TOKEN>",
+      service: "<SERVICE_NAME>",
+      env: "production",
       beforeSend: (event) => {
         if (event.type === "error") {
           event.error.fingerprint = "my-custom-grouping-fingerprint";
@@ -111,7 +98,7 @@ Flashduty 默认启用异常聚合，无需额外配置即可开始工作。Brow
 - 自定义 fingerprint 必须为字符串类型
 - 相同服务中具有相同 fingerprint 的错误将被归入同一 Issue
 - 不同服务的错误即使 fingerprint 相同也会被归入不同 Issue
-- `beforeSend` 回调还可用于过滤无关错误（如第三方脚本错误）
+- 可用 `beforeSend` 回调过滤无关错误，见下文“第三方脚本错误过滤”
 </Note>
 
 ## Web 特定注意事项
@@ -130,14 +117,12 @@ Flashduty 默认启用异常聚合，无需额外配置即可开始工作。Brow
     ```
   </Accordion>
   <Accordion title="第三方脚本错误过滤">
-    默认情况下，Flashduty 会过滤来自浏览器扩展或第三方脚本的错误（如 `network` 来源），以减少噪声。
-
-    可通过 `beforeSend` 进一步自定义过滤规则：
+    SDK 不会自动过滤浏览器扩展或第三方脚本产生的错误。如需排除，请在 `beforeSend` 中配置：
 
     ```javascript
     beforeSend: (event) => {
       if (
-        event.error.source === "network" &&
+        event.type === "error" &&
         event.error.message.includes("ThirdPartyScript")
       ) {
         return false; // 丢弃该错误
@@ -150,9 +135,7 @@ Flashduty 默认启用异常聚合，无需额外配置即可开始工作。Brow
 
 ## 查看聚合结果
 
-在 Flashduty 平台，导航至「异常追踪」，查看聚合后的 Issue 列表。
-
-也可以从应用列表直达：应用卡片上的 **Issue** 数字可以点击，点击后跳转到该应用的异常追踪列表，并自动锁定与卡片一致的口径——最近 24 小时、状态为「全部」，同时清除上次遗留的筛选条件，因此列表里的条数与卡片上的数字一致。
+在 Flashduty 平台，导航至「异常追踪」，查看聚合后的 Issue 列表。点击应用卡片上的 **Issue** 数字，可直达该应用最近 24 小时、状态为「全部」的 Issue 列表，条数与卡片一致。
 
 每个 Issue 包含：
 

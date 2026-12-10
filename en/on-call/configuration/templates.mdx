@@ -8,15 +8,7 @@ description: Notification templates control the content format of incident notif
 
 ## Use cases
 
-The system uses templates when assigning incidents in the following scenarios:
-
-| Scenario | Description |
-| :--- | :--- |
-| Manual incident creation | Manually create and assign incident |
-| Auto-generated incident | Report alert event, system auto-generates incident, assigns per matched escalation rule |
-| Reassignment | After incident creation, manually change assignment |
-| Escalation | Based on escalation rule settings, system auto-escalates assignment |
-| Reopen assignment | After incident closed and reopened, reassigns per previous settings |
+The system uses templates to render notifications when you create an incident manually, when one is generated automatically, and on reassignment, escalation, and reopen.
 
 <Note>
 The system uses [Golang template syntax](https://pkg.go.dev/html/template@go1.18.1) to parse data, supporting logic, loops, pipelines, and common functions. For more functions, refer to [sprig function library](https://github.com/flashcatcloud/sprig/tree/flashcat).
@@ -34,22 +26,28 @@ For security, Flashduty disables the following sprig functions. Using them in a 
 | Randomness | `randBytes`, `uuidv4`, `randAlphaNum`, `randAlpha`, `randAscii`, `randNumeric`, `randInt`, `shuffle` |
 | Error raising | `fail` |
 
-If you need a unique identifier inside a template, use incident variables such as `{{.IncidentID}}` or `{{.LabelsMD5}}`. If you need environment-specific values, pass them in with alert labels or field mappings instead of reading host environment variables from the template.
+If you need a unique identifier inside a template, use incident variables such as `{{.ID}}` or `{{.Num}}`. If you need environment-specific values, pass them in with alert labels or field mappings instead of reading host environment variables from the template.
 </Warning>
 
 ## Configuring templates
 
 <Steps>
 <Step title="Create Custom Template">
-Go to **Template Management** page, click **Create Custom Template** or **Copy Default Template**
+Go to **Configuration → Templates** and select **Create**. You can also select **Copy** from an existing template’s actions menu. Enter a template name, team, and optional description, then select **Save**.
 </Step>
 <Step title="Edit Template Content">
-Edit content by notification channel, can reference fields from the variable list below
+Select a notification channel in the left navigation and edit its body. You can reference the variables listed below.
 </Step>
 <Step title="Save Template">
-Click **Save** to complete creation
+Select **Save** for the current channel to save its content and settings. Save changes to each other channel separately.
 </Step>
 </Steps>
+
+<Tip>
+**System preset templates and read-only**: System preset templates and templates the current member has no permission to manage are always read-only on the detail page, marked **Built-in · Read-only** next to the title (a template you lack permission for shows no badge, but is equally uneditable). To make one your own, click **Copy as new template** in the top right and edit the copy, whose name is pre-filled as "Copy *original template name*"; copying requires the **Templates Manage** permission and On-call Pro.
+
+For a template you can edit, the top right shows **Template settings** (gear icon), which changes the template name, team and description only — not the body. Delete sits in the **More actions** ⋯ menu; system preset templates have no such menu and cannot be deleted.
+</Tip>
 
 ### Apply template
 
@@ -113,8 +111,10 @@ Complete variable list for incident objects:
 | `Labels` | map | | Label KV, both Key and Value are strings |
 | AlertCnt | int64 | ✓ | Associated alert count |
 | Alerts | []Alert | | Associated alert details |
+| Images | []Image | | Incident images; each item has `Src`, `Href`, and `Alt` |
 | FireType | string | | Notification type: fire (notify) / refire (loop notify) |
 | IsFlapping | bool | | Whether in flapping state |
+| `Fields` | map | | Custom field values, keyed by field name, for example `{{.Fields.severity_tag}}` |
 | Impact | string | | Incident impact, filled after closure |
 | RootCause | string | | Incident root cause, filled after closure |
 | Resolution | string | | Resolution, filled after closure |
@@ -125,9 +125,9 @@ Complete variable list for incident objects:
 <Accordion title="Person - Personnel Info">
 | Field | Type | Required | Description |
 | :--- | :--- | :---: | :--- |
-| person_id | int64 | ✓ | Person ID |
-| person_name | string | ✓ | Person name |
-| email | string | ✓ | Email address |
+| PersonID | int64 | ✓ | Person ID |
+| PersonName | string | ✓ | Person name |
+| Email | string | ✓ | Email address |
 </Accordion>
 
 <Accordion title="Assignment - Assignment Configuration">
@@ -164,9 +164,117 @@ Complete variable list for incident objects:
 </Accordion>
 </AccordionGroup>
 
+## Preview and test send
+
+The right side of the template detail page is the preview pane: it renders the current channel's content with the selected incident, followed by a line of diagnostics and any warnings the preview raises. The preview's title bar also holds **Send test**, which sends the editor's current content for real so you can see what the recipient gets.
+
+<span id="preview-notices"></span>
+
+### What the preview tells you
+
+The preview renders the current channel's content with the incident selected under **Render with this incident's data**; with nothing selected it uses the system default data. When the editor is empty, the preview renders the channel's system default template and notes "No template content set, system default template will be used."
+
+One line under the preview explains how this content was rendered:
+
+| Field | Description |
+| :--- | :--- |
+| Channel format | The Feishu/Lark app shows **Feishu Card 2.0**; the WeCom bot shows **Markdown** or **Markdown v2**; other channels show nothing |
+| Native tables: N / Markdown tables: N | How many tables in this render became native tables and how many stayed Markdown tables; a zero count is hidden |
+| Used / limit | The content's byte count and the channel's size limit, e.g. `12.3 KB / 30.0 KB`; when the channel has no known limit, only the used bytes are shown |
+
+The yellow notices above that line mean the template will be reshaped or rejected on a real send. Trim it before saving:
+
+| Notice | Meaning |
+| :--- | :--- |
+| This channel doesn't render Markdown tables, so recipients see the raw text. Consider a list instead. | The Dingtalk, Slack and Telegram bots, the WeCom bot on Markdown v1, and the Dingtalk, Slack, WeCom and Teams apps do not render tables, so recipients see the unrendered table text; consider a list instead |
+| Some tables can't be sent as native tables and will be sent as Markdown tables. | **Native tables** is on for the Feishu/Lark app, but a table here misses a native-table condition; see [Native tables](#native-tables) for the specific notices |
+| Some table column widths were ignored and will use auto width. | The Feishu/Lark template has a `<!-- table-widths: ... -->` comment with an invalid value, **Native tables** is off, or the comment isn't placed directly above a table; see [Native tables](#native-tables) for the specific notices |
+| A Feishu Markdown component supports up to 4 tables; additional tables may not display. | One Markdown component of the Feishu card 2.0 holds more than 4 tables sent as Markdown text (the ones not turned into native tables), so the extra tables may not show. Split the content across several Markdown components, or turn on **Native tables** |
+| The content exceeds the channel's size limit | There are three variants, listed below |
+
+When the content exceeds the channel's size limit, the notice is one of three:
+
+| Notice | Meaning |
+| :--- | :--- |
+| The content exceeds the channel's size limit, so sending will fail, including real alerts. Please trim the template. | The channel refuses the message, so this notification is not delivered. You must trim the template, for example a Feishu/Lark card over 30 KB |
+| The content exceeds the channel's size limit; the excess will be truncated. | The excess is truncated and the notification still goes out; per-channel limits are listed below |
+| The content exceeds 4096 bytes, so a compact summary will be sent instead. | A WeCom bot Markdown v2 message over 4096 bytes is replaced by a compact summary, so nothing is lost |
+
+### Send test
+
+**Send test** sits in the preview's title bar. It renders the editor's current content (**unsaved changes included**) with the incident selected in the preview and sends it to the channel for real, so you can confirm what the recipient sees. It needs the **Templates Manage** permission; system preset templates can be test-sent too. The button is disabled while the template fails validation.
+
+Supported channels: the six IM apps (Feishu/Lark, Dingtalk, WeCom, Slack, Teams, Zoom), six group chat bots (Feishu/Lark, Dingtalk, WeCom, Slack, Telegram, Zoom) and email. SMS and voice are not offered — they are billed per message and the preview already equals what would be sent.
+
+The content is the same one the preview shows: the editor's current content plus the selected incident's data (system default data when none is selected), with the same channel switches (card field visibility, the Feishu Card 2.0 table and blank-line switches, WeCom bot Markdown v2). When the editor is empty, the channel's system default template is sent.
+
+Where each channel can send:
+
+| Channel | Target | Notes |
+| :--- | :--- | :--- |
+| IM app | Myself / Group chat | The WeCom app only offers **Myself**: WeCom has no API to list the chats a bot has joined, and group messages go through the WeCom bot template |
+| Group chat bot | Enter the robot address | The same address the notification rule takes, either a bare token or a full URL; Telegram also needs a Chat ID, Zoom a Verify token. These values are used for this send only and are never saved |
+| Email | Your own account email | Cannot send when your account has no email address |
+
+- **Myself**: requires your account to be linked to that IM integration; when it is not, the send button is disabled and members with permission can click the link to finish linking in the onboarding flow. The Slack and Zoom apps are the exception — no per-person linking is needed (Slack DMs workspace members; Zoom DMs organization members by email), but the send still resolves you to a member of that platform and shows "Your account isn't linked to this IM" if it cannot.
+- **Group chat**: lists only chats this integration's bot has **already joined** (Slack by channel, Teams by team channel or group chat). Everyone in the chat receives the test message.
+- When the channel has several integrations, pick one under **Integration** first; only enabled integrations are listed.
+
+Test message markings:
+
+- The incident title is prefixed with `[Test] ` (Chinese accounts get `[测试] `).
+- A footer is appended: `Test message · Template "<name>" · Sent by <sender>`.
+- Buttons on the card only answer "This is a test message. Its buttons do not change any incident." and neither acknowledge nor close anything; the **Create War Room** button does not appear in a test message.
+
+The result is one of two:
+
+| Channel | Prompt |
+| :--- | :--- |
+| IM app | `Sent to your Feishu DM` / `Sent to "<chat>"` |
+| Group chat bots and email | "Submitted. It usually arrives within seconds; if not, check the address" |
+
+For IM apps, "Sent to ..." means the message went out. For bots and email, "Submitted" only means the request was accepted, and a wrong address does not fail immediately.
+
+Limits and common failures:
+
+- Each member can send at most 5 test messages per minute; beyond that the console shows "Too many test sends. Try again later".
+- A failure shows one of these messages:
+
+| Message | Meaning |
+| :--- | :--- |
+| The template failed to render. Fix it first | Parse or execution error in the template |
+| This channel doesn't support test sends | The channel does not offer test sends |
+| The target is incomplete or invalid | No robot address, a Telegram test without a Chat ID, a Zoom test without a Verify token, or a chat that does not belong to the integration |
+| The integration was not found. It may have been deleted or disabled | The integration is deleted or disabled, or is not an integration of this channel |
+| Your account isn't linked to this IM | Your account is not linked to this IM, so it cannot DM you |
+| Too many test sends. Try again later | More than 5 test messages in a minute |
+| Address not allowed: only public http/https is supported | Robot addresses must be public `http`/`https`; a full URL pointing into a private network is refused. A bare token is joined to the vendor's URL by the platform and is not checked. This applies to SaaS only; private deployments are not restricted |
+| The content exceeds the channel's size limit | The content exceeds the channel's size limit, such as the 30 KB Feishu card |
+| The channel rejected the message: the channel's own error | The channel returned a failure; the message carries the channel's own error |
+
+<Note>
+How test sends differ from real notifications: when the template has a syntax error, a real notification falls back to the system default template and is still delivered, with the line "【🔴 Custom template rendering exception, downgraded to default template】" appended to bot and app messages, while a test send shows "The template failed to render. Fix it first" — that is the point, to surface template problems. Conversely, a test send leaves no notification record on the incident, so it never acknowledges or closes an incident and never creates a war room.
+</Note>
+
 ## Channel templates
 
 Different notification channels support different template formats and limitations.
+
+### Card fields and bottom action buttons
+
+The **Additional info** tab next to **Content** controls which system content appears at the bottom of the card. Switches available per channel:
+
+| Switch | Feishu/Lark app | Dingtalk app | Slack app | Microsoft Teams | Zoom app | WeCom app |
+| --- | --- | --- | --- | --- | --- | --- |
+| Channel, snooze deadline, severity, aggregated alert count, responders, details button | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| AI analysis | ✓ | ✓ | ✓ | — | ✓ | — |
+| Create war room | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| Keep custom actions after incident closure | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+
+- **Create war room** (off by default): When it's on, the card shows a **👥 Create War Room** button. The button appears if the incident is open, has responders, and has no war room yet. Click it to create the group.
+- **Keep custom actions after incident closure** (off by default): when it's on, you can run custom actions from the message card for 3 days after the incident closes. Otherwise, or after 3 days, run them from the incident details page.
+
+Save the template for switch changes to take effect.
 
 <Tabs>
 <Tab title="Feishu/Lark App">
@@ -186,9 +294,7 @@ Requires [Feishu/Lark integration](/en/on-call/integration/instant-messaging/lar
 {{ end }}
 ```
 
-<Frame caption="Feishu/Lark App Notification Effect">
-<img src="https://download.flashcat.cloud/flashduty/changelog/20230720/feishu_app_render.png" alt="Feishu/Lark App Notification" />
-</Frame>
+
 
 **Minimal Template** (show key labels only):
 
@@ -203,23 +309,66 @@ Requires [Feishu/Lark integration](/en/on-call/integration/instant-messaging/lar
 {{if (index .Labels "env")}}env：{{index .Labels "env"}}{{end}}
 ```
 
-### Card fields and bottom action buttons
-
-The **Additional info** tab next to **Content** controls which system content appears at the bottom of the card. Switches available per channel:
-
-| Switch | Feishu/Lark app | Dingtalk app | Slack app | Microsoft Teams | WeCom app |
-| --- | --- | --- | --- | --- | --- |
-| Channel, snooze deadline, severity, aggregated alert count, responders, details button | ✓ | ✓ | ✓ | ✓ | ✓ |
-| AI analysis | ✓ | ✓ | ✓ | — | — |
-| Create war room | ✓ | ✓ | ✓ | — | — |
-| Keep custom actions after incident closure | ✓ | ✓ | ✓ | ✓ | — |
-
-- **Create war room** (off by default): When it's on, the card shows a **👥 Create War Room** button. The button appears if the incident is open, has responders, and has no war room yet. Click it to create the group.
-- **Keep custom actions after incident closure** (off by default): when it's on, you can run custom actions from the message card for 3 days after the incident closes. Otherwise, or after 3 days, run them from the incident details page.
-
-Save the template for switch changes to take effect.
-
 On Feishu/Lark app cards, **More Actions** at the bottom is a dropdown menu with custom actions, snooze durations, and unacknowledge; the **👥 Create War Room** button sits outside that menu.
+
+<span id="native-tables"></span>
+
+### Native tables
+
+**Feishu Card 2.0** adds a **Native tables** switch (off by default, saved with the template). When it is on, GFM Markdown tables in the template are recognised and rendered as the card's native table component, so recipients see a pageable table instead of rows of text with `|`.
+
+Native tables have the limits below. If a card has more than 5 native tables, or the card exceeds 30 KB, **every table on that card** is sent as Markdown text. Any other limit affects only the table that exceeds it, which is sent as Markdown text while the other tables stay native:
+
+| Limit | Value |
+| :--- | :--- |
+| Native tables per card | At most 5 |
+| Columns per table | At most 8 |
+| Rows per table | At most 100 |
+| Cell content | At most 2000 bytes per cell |
+| Rows per page | 10 rows per page; the rest is paged inside the card |
+
+When a table falls back, the preview shows a notice (see [What the preview tells you](#preview-notices)):
+
+| Notice | Trigger |
+| :--- | :--- |
+| There are more tables than native tables allow, so all of them will be sent as Markdown tables. | The card would carry more than 5 native tables |
+| A table has more columns than native tables allow, so it will be sent as a Markdown table. | A table has more than 8 columns |
+| A table has more rows than native tables allow, so it will be sent as a Markdown table. | A table has more than 100 rows |
+| A cell is too long, so the table will be sent as a Markdown table. | A cell is longer than 2000 bytes |
+| A cell contains content native tables don't support, so the table will be sent as a Markdown table. | A cell holds Markdown beyond plain text and `<br>` line breaks, a header cell is empty, or a row's cell count differs from the header's |
+| Native tables would push the card over its size limit, so Markdown tables will be sent instead. | Native tables would push the card past Feishu's size limit, so every table on the card is sent as Markdown |
+
+The whole Feishu card is capped at **30 KB**. Beyond that Feishu refuses the message outright and the preview shows "The content exceeds the channel's size limit, so sending will fail, including real alerts. Please trim the template."; trim the template and send again.
+
+Tables sent as Markdown text have one more limit: **a single Feishu Markdown component holds at most 4 tables**, and extra tables may not display. When you have many tables, turn on **Native tables** or split the content across several Markdown components.
+
+#### Column widths and alignment
+
+When **Native tables** is on, you can set column widths and alignment on native tables:
+
+- **Custom column widths**: Add a `<!-- table-widths: ... -->` HTML comment directly above the GFM table (at most 1 blank line between the comment and the table; single-line or multi-line; case-insensitive), with comma-separated widths in column order.
+- **Column alignment**: Standard Markdown separator alignment (`:---` for left, `:---:` for center, `---:` for right) applies to the native table's data cells. Per Feishu Card 2.0 native table behavior, column headers stay left-aligned by default.
+
+```markdown
+<!-- table-widths: 120px, 60%, auto -->
+| Field | Details | Status | Note |
+| :--- | :---: | ---: | --- |
+| Service | `order-payment-api` | Firing | 1,280ms |
+```
+
+Width rules and fallback behavior:
+
+- Each column accepts `auto`, an integer pixel width from `80px` to `600px`, or an integer percentage from `1%` to `100%`. Unspecified columns default to `auto`, and extra entries beyond the column count are ignored.
+- Percentage widths must total at most `100%`. When percentage columns are mixed with pixel, `auto`, or unspecified columns, percentages must total less than `100%` (at most `99%`). Overflowing percentage columns fall back to `auto` from left to right while earlier valid columns still apply.
+- `<!-- table-widths: ... -->` comments are stripped automatically before sending to Feishu/Lark (including when **Native tables** is off, when a table falls back to Markdown, or when a conditional block renders no table), so raw comments never leak into the card body. Comments inside fenced code blocks stay untouched.
+
+When column widths are ignored, the preview shows a notice:
+
+| Notice | Trigger |
+| :--- | :--- |
+| Some table column widths are invalid (use auto, 80px–600px, or 1%–100%; total ≤ 100%, or < 100% when mixed with other columns); those columns will use auto width. | One or more width values are out of range, non-integer, use an unsupported unit, or exceed the percentage total limit |
+| Enable "Native tables" for table column widths to take effect. | The template contains a `table-widths` comment while **Native tables** is off |
+| A table-widths comment isn't placed directly above a table (at most 1 blank line allowed), so it will be ignored on send. | More than 1 blank line or other content separates the comment from a table, or no table follows it |
 </Tab>
 
 <Tab title="Dingtalk App">
@@ -238,9 +387,7 @@ Requires [Dingtalk integration](/en/on-call/integration/instant-messaging/dingta
 {{ if $imageURL }}![]({{$imageURL}}){{ end }}{{ end }}
 ```
 
-<Frame caption="Dingtalk App Notification Effect">
-<img src="https://download.flashcat.cloud/flashduty/changelog/20230720/dingtalk_app_render.png" alt="Dingtalk App Notification" />
-</Frame>
+
 
 For the switches on the **Additional info** tab, see [Card Fields and Bottom Action Buttons](#card-fields-and-bottom-action-buttons).
 </Tab>
@@ -264,9 +411,7 @@ WeCom limits card length: the template area shows at most **8 lines** and hides 
 {{if (index .Labels "env")}}env：{{index .Labels "env"}}{{end}}
 ```
 
-<Frame caption="WeCom App Notification Effect">
-<img src="https://download.flashcat.cloud/flashduty/changelog/20230720/wecom_app_render.png" alt="WeCom App Notification" />
-</Frame>
+
 
 For the switches on the **Additional info** tab, see [Card Fields and Bottom Action Buttons](#card-fields-and-bottom-action-buttons).
 </Tab>
@@ -275,7 +420,7 @@ For the switches on the **Additional info** tab, see [Card Fields and Bottom Act
 Requires [Slack integration](/en/on-call/integration/instant-messaging/slack) configured first. Max message length ~15000 characters, truncated if exceeded.
 
 <Tip>
-When displaying images, separate images from other content with `---`, format starts with `![`.
+A Slack app card body is split into sections at each `---`. When displaying images, separate images from other content with `---`, format starts with `![`. A `---` inside a code block fenced with three backticks is not a separator, so the block stays intact and you can place a query containing `---` in a code block.
 </Tip>
 
 **Default Template**:
@@ -284,7 +429,8 @@ When displaying images, separate images from other content with `---`, format st
 {{if .Labels.body_text}}{{.Labels.body_text}}{{else if .Description}}{{.Description}}{{end}}
 {{if .Labels.resource}}*resource* : {{(joinAlertLabels . "resource" ", ")}}{{end}}
 {{range $k, $v := .Labels}}
-{{if not (in $k "resource" "body_text" "body_text_with_table")}}*{{$k}}* : {{$v}}{{end}}{{end}}
+{{if not (in $k "resource" "body_text" "body_text_with_table")}}*{{$k}}* : {{if in $k "prom_ql" "host_ql"}}
+{{codeBlock $v}}{{else}}{{$v}}{{end}}{{end}}{{end}}
 {{ $root := . }}
 {{ range $i, $v := .Images }}
  {{ $imageURL := imageSrcToURL $root $v.Src }}
@@ -295,9 +441,9 @@ When displaying images, separate images from other content with `---`, format st
 {{ end }}
 ```
 
-<Frame caption="Slack App Notification Effect">
-<img src="https://download.flashcat.cloud/flashduty/integration/slack/slack_app_message.png" alt="Slack App Notification" />
-</Frame>
+The values of `prom_ql` and `host_ql` are wrapped in a code block. In your own template you can wrap any other label in `{{codeBlock $v}}`; empty values and values that already contain a three-backtick fence come back unchanged.
+
+
 
 For the switches on the **Additional info** tab, see [Card Fields and Bottom Action Buttons](#card-fields-and-bottom-action-buttons).
 </Tab>
@@ -314,9 +460,14 @@ Requires [Teams integration](/en/on-call/integration/instant-messaging/microsoft
 {{if not (in $k "resource" "body_text" "body_text_with_table")}}**{{$k}}** : {{toHtml $v}}{{end}}{{end}}
 ```
 
-<Frame caption="Teams App Notification Effect">
-<img src="https://download.flashcat.cloud/flashduty/integration/microsoft-teams/teams_app_message.png" alt="Teams App Notification" />
-</Frame>
+
+
+For the switches on the **Additional info** tab, see [Card Fields and Bottom Action Buttons](#card-fields-and-bottom-action-buttons).
+</Tab>
+<Tab title="Zoom app">
+Requires the [Zoom Team Chat app integration](/en/on-call/integration/instant-messaging/zoom-app) configured first; the channel identifier is `zoom_app`.
+
+Templates use the same Go template syntax as the other IM apps (code block language `go`). The rendered body is sent as the body of a Zoom App Card; the buttons at the bottom of the card are decided by the card type, not written in the template. You can see the default template for this channel in the console's **Templates** preview.
 
 For the switches on the **Additional info** tab, see [Card Fields and Bottom Action Buttons](#card-fields-and-bottom-action-buttons).
 </Tab>
@@ -325,6 +476,14 @@ For the switches on the **Additional info** tab, see [Card Fields and Bottom Act
 ## Bot templates
 
 Template formats supported by group chat bots.
+
+<Note>
+SMS, voice, mobile app push and group chat bot messages automatically get a notice line appended when the incident is flapping (`IsFlapping`), in an alert storm (`IsInStorm`), or the first of its kind in 30 days. You don't need to write it in the template and can't remove it. App cards and email don't get these lines.
+</Note>
+
+<Note>
+These channels do not render Markdown tables and send them as raw text: the Dingtalk, Slack and Telegram bots, the WeCom bot on Markdown v1, and the Dingtalk, Slack, WeCom and Teams apps. The preview flags this. For those channels, rewrite tables as lists.
+</Note>
 
 <Tabs>
 <Tab title="Feishu/Lark Bot">
@@ -464,7 +623,7 @@ Edit the content using standard Markdown and save it. Flashduty stores the setti
 </Steps>
 
 <Note>
-Disabling the toggle switches the template back to Markdown v1. Existing v1 template content and delivery behavior remain unchanged.
+Disabling the toggle switches the template back to Markdown v1. Existing v1 template content remains unchanged.
 </Note>
 
 <Warning>
@@ -555,10 +714,6 @@ You have a pending incident: {{toHtml .Title}}, Channel: {{.ChannelName}}, Sever
 
 <Tab title="Email">
 Supports full HTML format. Default template provides professional email layout including incident title, severity, channel, trigger time, responders, plus "Acknowledge Now" and "View Details" buttons.
-
-<Frame caption="Email Notification Effect">
-<img src="https://download.flashcat.cloud/flashduty/changelog/20230720/email_render.png" alt="Email Notification" />
-</Frame>
 </Tab>
 </Tabs>
 
@@ -573,7 +728,7 @@ Go to **Incident List** → view incident details to see all label information.
 </Accordion>
 
 <Accordion title="Configured custom template but default template was used instead?">
-When creating custom templates, the system uses mock data to check syntax. Mock data covers limited scenarios; rendering may fail at runtime, and system falls back to default template.
+Passing the syntax check when you save a template does not guarantee that every incident renders. If rendering fails when a notification is sent, the system falls back to the default template, and bot and app messages end with the line "【🔴 Custom template rendering exception, downgraded to default template】".
 
 <Tip>
 Recommend checking if variable exists before referencing:
@@ -596,7 +751,7 @@ Use `toHtml` function to handle:
 {{toHtml .Title}}
 
 // Render with first non-empty value
-{{toHtml .Title .TitleEnglish}}
+{{toHtml .Description .Title}}
 ```
 </Accordion>
 
@@ -678,8 +833,22 @@ Use `jsonGet` function to extract values by path from valid JSON. Syntax referen
 ```
 </Accordion>
 
-<Accordion title="How to get image URL?">
-**imageSrcToURL**: Convert image_key or URL to accessible address (for Dingtalk/Slack App)
+<Accordion title="How to send images with app messages?">
+**Get the image URL with imageSrcToURL**
+
+The **imageSrcToURL** function converts an image's `Src` attribute into an accessible URL.
+
+**Parameters:**
+- `$root`: Root context object
+- `Src`: Image source, either an `image_key` or an http/https URL
+
+**Behavior:**
+- If `Src` is an `image_key` obtained from the image upload UI, it is converted into an accessible URL (valid for a short time)
+- If `Src` is an http/https address, it is returned as is
+
+**Applies to:** Dingtalk app, Slack app
+
+**Example:**
 
 ```go
 {{ $root := . }}
@@ -689,7 +858,23 @@ Use `jsonGet` function to extract values by path from valid JSON. Syntax referen
 {{ end }}
 ```
 
-**transferImage**: Upload image to third-party platform (for Feishu/Lark App)
+**Upload images to a third-party platform with transferImage**
+
+The **transferImage** function converts an image and uploads it to a third-party notification platform.
+
+**Parameters:**
+- `$root`: Root context object
+- `Src`: Image source, either an `image_key` or an http/https URL
+
+**Limits:**
+- Maximum image size: 10 MB
+- Supported formats: JPG, JPEG, PNG, WEBP, GIF, BMP, ICO, TIFF, HEIC
+
+**Permission required:** the app must have the "get and upload image or file resources" permission
+
+**Applies to:** Feishu app (Lark App)
+
+**Example:**
 
 ```go
 {{ $root := . }}
@@ -698,10 +883,20 @@ Use `jsonGet` function to extract values by path from valid JSON. Syntax referen
   {{ if $transferURL }}![]({{$transferURL}}){{ end }}
 {{ end }}
 ```
+</Accordion>
 
-<Note>
-Image size cannot exceed 10 MB, supports JPG, PNG, WEBP, GIF, BMP formats.
-</Note>
+<Accordion title="How to show a query containing ~ literally?">
+**codeBlock**: Wrap a value in a code block so the chat client shows it as written (for Slack App). Slack mrkdwn treats a single `~` as the strikethrough delimiter, so a matcher such as `module=~"api|worker"` renders struck through without the code block.
+
+```go
+{{range $k, $v := .Labels}}
+  {{if in $k "prom_ql" "host_ql"}}
+    *{{$k}}* : {{codeBlock $v}}
+  {{end}}
+{{end}}
+```
+
+Empty values and values that already contain a three-backtick fence come back unchanged; the value itself is not escaped.
 </Accordion>
 
 <Accordion title="How to use logical operations?">
@@ -716,10 +911,6 @@ Image size cannot exceed 10 MB, supports JPG, PNG, WEBP, GIF, BMP formats.
 | `lt` / `le` | Less than / Less or equal | `{{if lt .AlertCnt 10}}` |
 </Accordion>
 
-<Accordion title="How to find more functions?">
-- Function list: [functions.go](https://github.com/flashcatcloud/sprig/blob/master/functions.go#L97)
-- Usage examples: Check corresponding `_test.go` files, for example, [date_test.go](https://github.com/flashcatcloud/sprig/blob/master/date_test.go)
-</Accordion>
 </AccordionGroup>
 
 ## Related topics
@@ -729,6 +920,6 @@ Image size cannot exceed 10 MB, supports JPG, PNG, WEBP, GIF, BMP formats.
 Define incident notification rules and escalation mechanisms
 </Card>
 <Card title="Configure Personal Preferences" icon="user-gear" href="/en/on-call/configuration/personal-settings">
-Customize notification time periods and channel preferences
+Set your preferred channels for each notification scenario
 </Card>
 </CardGroup>

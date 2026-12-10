@@ -10,8 +10,6 @@ Configure incident Webhook. When specific operations occur on incidents (such as
 
 ## Event types
 
-Flashduty currently supports the following event types and may add more later.
-
 <div className="md-block">
 
 | Event Type | Description |
@@ -40,6 +38,7 @@ Flashduty currently supports the following event types and may add more later.
 | i_wi_assignees | Update action or follow-up assignees (currently only subscribable with the API) |
 | i_wi_completed | Complete action or follow-up (currently only subscribable with the API) |
 | i_wi_converted | Convert action to follow-up (currently only subscribable with the API) |
+| i_wi_auto_converted | Close-time batch conversion of unfinished actions to follow-ups (currently only subscribable with the API) |
 
 </div>
 
@@ -62,7 +61,7 @@ POST, Content-Type:"application/json"
 | event_time | int64 | Yes | Event timestamp in `milliseconds` |
 | event_type | string | Yes | Event type, enum values see [Event Types](#EventTypes) |
 | event_id | string | Yes | Event ID, `the same event may retry multiple times due to timeout, receiver needs to deduplicate` |
-| event_detail | object | No | Event details, the structure varies with event_type, see [Event details](#EventDetail); for event types not listed, it is always an empty object `{}` |
+| event_detail | object | No | Event details, the structure varies with event_type, see [Event details](#EventDetail); for event types not listed on this page, it may be an empty object or another structure |
 | person | [Person](#Person) | No | Operator, only exists for human actions |
 | incident | [Incident](#Incident) | Yes | Incident details |
 
@@ -88,7 +87,7 @@ acknowledged_at | int64 | No | Acknowledgment time
 **AssignedTo**:
 Field|Type|Required|Description
 :-:|:-:|:-:|:---
-person_ids | []int64 | No | List of directly assigned person IDs; present when assigned directly to specific people
+person_ids | []int64 | No | List of directly assigned person IDs; present when assigned directly to people or teams (team members are expanded here)
 escalate_rule_id | string | No | Escalation rule ID; present when assigned by an escalation rule
 escalate_rule_name | string | No | Escalation rule name
 layer_idx | int | Yes | Current escalation layer, starting from 0
@@ -155,13 +154,10 @@ alt | string | Yes | Caption; may be an empty string
 | dedup_key | string | Yes | Deduplication key, grouping identifier; valid for auto-created incidents, empty string for manually created incidents |
 | assigned_to | [AssignedTo](#AssignedTo) | No | Assignment info, only exists after incident is assigned |
 | alert_cnt | int64 | No | Associated alert count |
-| active_alert_cnt | int64 | No | Reserved field, always 0 in current pushes, use alert_cnt instead |
 | integration_id | int64 | Yes | Integration ID of the first associated alert; 0 when there is no associated alert |
 | integration_ids | []int64 | No | Integration IDs of the associated alerts |
 | integration_types | []string | No | Integration types of the associated alerts |
-| data_source_id | int64 | Yes | Legacy field (Deprecated), same as integration_id, use integration_id instead |
-| data_source_ids | []int64 | No | Legacy field (Deprecated), same as integration_ids |
-| num | string | Yes | Short incident identifier — the last 6 hex characters of the incident ObjectID, uppercased (for example, `56E25B`). Displayed in the console UI. Can be passed to the incident info API as an alternative to `incident_id` (either field is accepted; not unique within an account — the most recently created match is returned) |
+| num | string | Yes | Short incident number, 6 uppercase hex characters (for example, `56E25B`). Displayed in the console UI. Can be passed to the incident info API as an alternative to `incident_id` (either field is accepted; not unique within an account — the most recently created match is returned) |
 | channel_id | int64 | No | Channel ID, 0 means not belonging to any channel |
 | channel_name | string | No | Channel name |
 | channel_status | string | Yes | Channel status, enum: enabled, disabled; empty string when the incident belongs to no channel |
@@ -171,8 +167,10 @@ alt | string | Yes | Caption; may be an empty string
 | links | [][LinkItem](#LinkItem) | No | Link integrations associated with the channel; this field is not returned when none are configured |
 | group_method | string | No | Grouping method, enum: n: no grouping, p: rule-based grouping, i: intelligent grouping |
 | has_unfinished_work_item | bool | Yes | Whether the incident still has unfinished action items or follow-ups |
-| post_mortem_id | string | Yes | Associated post-mortem ID, deterministically generated from the associated incident set; `"0"` when there is none |
+| post_mortem_id | string | Yes | Associated post-mortem ID; `"0"` when there is none |
 | images | [][Image](#Image) | Yes | Incident image list; null when there are no images |
+
+Legacy fields: `data_source_id` and `data_source_ids` equal `integration_id` and `integration_ids`; use the latter. `active_alert_cnt` is always 0; use `alert_cnt`.
 
 
 </div>
@@ -262,6 +260,9 @@ The structure of `event_detail` varies with `event_type`; the field definitions 
 | comment | string | No | Merge note |
 | source_incidents | [][IncidentShort](#IncidentShort) | No | List of the merged (source) incidents |
 | target_incident | [IncidentShort](#IncidentShort) | No | Target incident after the merge |
+| title | string | No | Incident title after the merge; returned only when the merge changed the target incident title |
+| remove_source_incidents | bool | No | Whether the source incidents are deleted after the merge; returned only when true |
+| source_responders | []int64 | No | Responder IDs of the merged (source) incidents |
 
 **i_comm**:
 
@@ -337,6 +338,15 @@ The structure of `event_detail` varies with `event_type`; the field definitions 
 | status | string | No | Status after conversion |
 | post_mortem_id | string | No | Associated post-mortem ID |
 
+**i_wi_auto_converted**:
+
+| Field | Type | Required | Description |
+| :-------- | :------: | :--: | :--- |
+| count | int | Yes | Number of actions converted in this batch |
+| work_item_ids | []string | Yes | IDs of the converted actions |
+| titles | []string | Yes | Titles of the converted actions |
+| post_mortem_id | string | Yes | Associated post-mortem ID; an empty string when there is none |
+
 ### Request response
 
 HTTP status code 200 indicates successful push.
@@ -350,14 +360,14 @@ curl -X POST 'https://example.com/incident/webhook?a=a' \
 -d '{
     "event_detail":{
         "severity":"Critical",
-        "title":"ysy028"
+        "title":"High CPU usage on web-01"
     },
     "event_id":"fac0599a2a25529ba2362c0c184b6cfb",
     "event_time":1689335086948,
     "event_type":"i_new",
     "incident":{
         "account_id":74058170041504,
-        "account_name":"TouTie Tech kk",
+        "account_name":"Example Tech",
         "ack_time":0,
         "alert_cnt":0,
         "assigned_to":{
@@ -374,17 +384,16 @@ curl -X POST 'https://example.com/incident/webhook?a=a' \
         "close_time":0,
         "created_at":1689335086,
         "creator":{
-            "email":"toutie@flashcat.cloud",
+            "email":"alice@example.com",
             "person_id":1552048792504,
-            "person_name":"TouTie"
+            "person_name":"Alice"
         },
         "creator_id":1552048792504,
         "data_source_id":0,
         "dedup_key":"",
         "description":"",
-        "detail_url":"http://10.206.0.17:8567/incident/detail/64b1352e376e32c85c56e25b",
+        "detail_url":"https://console.example.com/incident/detail/64b1352e376e32c85c56e25b",
         "end_time":0,
-        "equals_md5":"",
         "group_method":"n",
         "has_unfinished_work_item":false,
         "images":null,
@@ -405,22 +414,22 @@ curl -X POST 'https://example.com/incident/webhook?a=a' \
             {
                 "acknowledged_at":0,
                 "assigned_at":1689335086,
-                "email":"toutie@flashcat.cloud",
+                "email":"alice@example.com",
                 "person_id":1552048792504,
-                "person_name":"TouTie"
+                "person_name":"Alice"
             }
         ],
         "root_cause":"",
-        "silence_url":"http://10.206.0.17:8567/channel/detail/1840312623504?tab=alertSuppression&fromIncidentId=64b1352e376e32c85c56e25b",
+        "silence_url":"https://console.example.com/channel/detail/1840312623504?tab=alertSuppression&fromIncidentId=64b1352e376e32c85c56e25b",
         "snoozed_before":0,
         "start_time":1689335086,
-        "title":"ysy028",
+        "title":"High CPU usage on web-01",
         "updated_at":1689335086
     },
     "person":{
-        "email":"toutie@flashcat.cloud",
+        "email":"alice@example.com",
         "person_id":1552048792504,
-        "person_name":"TouTie"
+        "person_name":"Alice"
     }
 }' -v
 ```
@@ -431,16 +440,16 @@ Go to **Integration Center** → **Webhook** → Add or edit an **Incident Webho
 
 ### Basic settings
 
-Enter the integration name and description for easy management.
+Enter the webhook **Name** and description for easy management.
 
 ### Webhook settings
 
 | Config Item | Description |
 | :--- | :--- |
-| **Managing Team** | Select the team that manages this integration; only team members can edit the integration configuration |
+| **Team** | Optional. When set, only members of that team, the integration creator, and account administrators can edit this integration; when not set, any member with the integration management permission can edit it |
 | **Endpoint** | HTTP/HTTPS address to receive callbacks, must start with `http://` or `https://` |
 | **TLS Verification** | Enabled by default. When disabled, TLS certificate verification of the target server is skipped; suitable for test environments or self-signed certificates |
-| **Headers** | Custom request headers in Key-Value format; multiple headers supported |
+| **Headers** | Custom request headers in Key-Value format; multiple headers supported. Saved values are treated as secrets and read back as `******` in the editor: leaving one untouched keeps the saved value, entering a new one overwrites it. If you change **Endpoint**, every Header still showing `******` must be re-entered, otherwise saving fails with **The endpoint changed. Enter this value again.**, so a saved secret is never sent to a new address |
 | **Channels** | Select **All Channels** or **Specific Channels**. When specific channels are selected, only incident events in those channels trigger callbacks |
 | **Event Types** | Check the event types to subscribe to (see [Event Types](#EventTypes)); select all is supported. Only checked event types trigger callbacks |
 
@@ -448,9 +457,11 @@ Enter the integration name and description for easy management.
 Disabling TLS certificate verification may expose you to man-in-the-middle attacks. Only disable it in test environments or when using self-signed certificates.
 </Warning>
 
-### Custom request body
+<span id="custom-request-body"></span>
 
-By default, the system pushes the complete JSON data following the [Payload structure](#request-payload) described above. If your receiver requires a specific data format, you can use a **custom request body** to reorganize the push content.
+### Custom Payload
+
+By default, the system pushes the complete JSON data following the [Payload structure](#request-payload) described above. If your receiver requires a specific data format, you can use a **Custom Payload** to reorganize the push content.
 
 Use `{{field.path}}` syntax to reference any field from the default Payload. The system replaces variables with actual values at push time.
 
@@ -488,7 +499,7 @@ If a variable path does not exist in the default Payload, the system keeps the o
 
 ### Value mapping (value_mapping)
 
-In the custom request body, you may need to convert Flashduty field values to the format expected by the receiving system. **Value mapping** automatically transforms values during variable resolution.
+In the Custom Payload, you may need to convert Flashduty field values to the format expected by the receiving system. **Value mapping** automatically transforms values during variable resolution.
 
 You configure value mapping per **field path**, with each path containing a `source value → target value` mapping table.
 
@@ -511,7 +522,7 @@ Convert severity and progress to custom values for the receiving system:
 }
 ```
 
-Used with the following custom request body:
+Used with the following Custom Payload:
 
 ```json
 {
@@ -567,17 +578,24 @@ Click **View Details** on a record to see the complete request and response info
 
 2. **Will pushes continue after failure?**
 
-  Retries for specific network errors, max 1 retries:
-    - context deadline exceeded (excluding awaiting headers)
-    - i/o timeout
-    - eof
+   Flashduty retries only these network errors, at most once:
+   - Connection or read/write timeout (`i/o timeout`)
+   - Connection closed early by the peer (`EOF`)
+
+   Flashduty doesn't retry when the request was sent and the wait for response headers timed out.
 
 3. **How to ensure push order?**
 
    - Flashduty pushes events for the same incident in chronological order, but retries can deliver them out of order
    - Services can filter based on event_time; after receiving a later event, they can drop earlier ones. Each push carries the latest complete information, so occasional event loss is tolerable
 
-4. **Trusted IP whitelist for push source?**
+4. **Does Flashduty pause pushes after repeated failures to the same endpoint?**
+
+   - Yes. After 50 failures to the same endpoint within 1 minute, Flashduty pauses pushes to that address for 5 minutes
+   - Events during the pause are skipped entirely: no retry, no replay, and no record in the invocation history
+   - The pause is per endpoint, so integrations that share an endpoint pause together; to resume immediately, switch to another endpoint (edit the integration, or create a new integration with a new address)
+
+5. **Trusted IP whitelist for push source?**
    {/* console:
    - {ip_whitelist}
    - We may update this list, so check it regularly
