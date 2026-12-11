@@ -135,7 +135,7 @@ flashduty-docs/
 | 资源 | 链接 |
 |------|------|
 | Flashduty 文档站 | [docs.flashduty.com](https://docs.flashduty.com) |
-| Flashduty 控制台 | [console.flashcat.cloud](https://console.flashcat.cloud/) |
+| Flashduty 控制台 | [console.flashduty.com](https://console.flashduty.com/) |
 | Flashduty 官网 | [flashcat.cloud](https://flashcat.cloud/) |
 | MCP Server | [flashduty-mcp-server](https://github.com/flashcatcloud/flashduty-mcp-server) |
 | Terraform Provider | [terraform-provider-flashduty](https://github.com/flashcatcloud/terraform-provider-flashduty) |
