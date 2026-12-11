@@ -255,6 +255,8 @@ A subagent may also need you:
 
 Stop subagents from the task panel. A subagent whose executor was lost shows as **Failed**; one terminated by the platform shows as **Killed**.
 
+A stopped task does not wake the session again, but whatever it had already produced stays in the session: if another turn was running at the time, its result joins that turn; otherwise the agent reads it on your next message and knows the task has ended. The result is dropped only when the task record or the session has been deleted.
+
 ### Task panel and background tasks
 
 Besides subagents, the agent can run long commands in the background (builds, bulk data pulls), start monitors that watch a condition until it is met or a deadline passes, or set a timer to come back to the session at a future moment.
@@ -358,6 +360,38 @@ Each session records where it came from, which affects some behavior:
 | API | Programmatic integrations. When creating a session with `POST /safari/session/create` you can pass `entry_kind` (`web` / `im` / `api` / `automation`, default `web`); it cannot be changed later |
 | Automation | Triggered by automation rules |
 
+<span id="session-modes"></span>
+## Session modes (classic / Mate)
+
+A session runs in one of two modes. **Classic** is the default: it works through the job step by step itself. **Mate** hands the work out: it answers what it can read itself, opens each part that needs hands-on investigation as a **task** (a session of its own) so they run in parallel, and each task reports its result back to the Mate, which carries on answering.
+
+Use Mate when you need several directions at once, for example an incident that calls for logs, metrics and recent changes together. For a single question, Classic is enough.
+
+### Choosing a mode
+
+Pass `mode` when you create a session through the API: `POST /safari/session/create`, or `POST /safari/session/message` without a `session_id`.
+
+| Value | Meaning |
+| --- | --- |
+| `classic`, or omitted | A classic session |
+| `mate` | A Mate session |
+
+The mode is fixed at creation. Passing a different value for an existing session is refused with `Session mode is fixed at creation. Start a new session to use a different one.`
+
+The mode of an IM chat is not set through the API: switch it in that chat with `/mode`, see [IM platforms · /mode](/en/ai-sre/im#mode-command).
+
+### Limits on creating a Mate
+
+These requests return a parameter error:
+
+| Limit | Notes |
+| --- | --- |
+| `app_name` must be `ai-sre` | Other agent apps have no Mate |
+| `entry_kind` cannot be `im` | An IM chat switches with `/mode` instead of creating a Mate through the API |
+| `entry_kind` cannot be `automation` | Sessions that an automation rule triggers have no Mate |
+| Cannot be combined with `overview_worker`, `lane`, `turn_origin` or `op_id` | Those fields serve special-purpose sessions inside the platform |
+| Cannot be combined with `incognito: true` | An incognito session cannot open as a Mate |
+
 ## Reply language
 
 The **reply language** is set when the session is created and used for the whole session.
@@ -381,6 +415,19 @@ Both `POST /safari/session/get` and `POST /safari/session/list` return two run-s
 | `turn_in_flight` | Whether the current turn is actually executing |
 
 After the agent hands work to a subagent, its own turn ends first: during that window `is_running` stays `true` while `turn_in_flight` is `false`. Read `turn_in_flight` to know whether a message sent now will queue, and `is_running` to know whether the session is still working. Both are computed in the response, so they describe the moment you query.
+
+### A Mate session's mode and workers
+
+`POST /safari/session/get` returns two extra fields for a Mate session:
+
+| Field | Meaning |
+| --- | --- |
+| `mode` | `"mate"` when the session was opened as a Mate; a classic session does not return the field |
+| `workers` | The tasks the Mate dispatched, at most 32, most recently updated first; each carries `session_id`, `title`, `status` and `updated_at` |
+
+- Each task is a session of its own; read its full event stream with `POST /safari/session/get` on its `session_id`.
+- Tasks that exist to carry out a change are not listed in `workers`.
+- Reading the session through its share link (with `share_token`) returns no `workers`; the other fields are unchanged.
 
 ### Withdrawing queued messages
 
