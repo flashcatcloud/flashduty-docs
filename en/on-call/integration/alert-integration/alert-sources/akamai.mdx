@@ -1,0 +1,130 @@
+---
+title: "Akamai alert integration"
+sidebarTitle: "Akamai"
+description: "Receive Akamai Web Security Analytics alerts in Flashduty On-call via Security Notification Settings webhooks, with automatic recovery when alerts clear."
+keywords: ["alert integration", "Akamai", "Security Notification Settings", "Web Security Analytics", "App & API Protector", "webhook", "WAF"]
+---
+
+Akamai **Security Notification Settings** pushes **Web Security Analytics** (App & API Protector / WAF / DoS) alerts through its **Webhooks** channel. When an alert fires (`Triggered`), Flashduty opens or updates the alert; when the condition clears (`Cleared`), Flashduty automatically recovers and closes the same alert. Connection validation probes (`notification.test`) sent by Akamai when saving a channel receive `200 OK` without creating an alert.
+
+<div className="hide">
+
+## In Flashduty On-call
+
+You can get the integration push URL in either of the following ways.
+
+### Use a dedicated integration
+
+1. In the Flashduty console, select **Channel** and open a channel
+2. Select **Configuration** → **Integrations** → **Private integration**, then click **Add integration**
+3. Select **Akamai** and click **Save**
+4. Open the generated integration card and copy the **Push URL**
+
+### Use a shared integration
+
+1. In the Flashduty console, go to **Integration Center → Alert Events**
+2. Select **Akamai** and enter an integration name
+3. Configure the default route and select a channel. You can add more rules under **Routing** after creation
+4. Click **Save** and copy the generated **Push URL**
+
+</div>
+
+## Configure Akamai
+
+The steps below require an Akamai Control Center account with permissions to manage **Security Notification Settings** and **Web Security Analytics** alerts.
+
+<Steps>
+<Step title="Create a Webhooks notification channel in Akamai">
+
+**Where**: Akamai Control Center › Security › Security Analytics › Security Center › Tools › Security Notification Settings › **+ Add new channel**
+
+| Field | Value |
+| :--- | :--- |
+| Platform (required) | Select **Webhooks** (do not select PagerDuty) |
+| Name (required) | A channel name of your choice, for example `Flashduty` |
+| Link (required) | Enter the full Flashduty push URL `{integration_url}` (keep the `?integration_key=...` query parameter) |
+| Secret token (optional) | Leave blank (Flashduty authenticates requests with `integration_key` in the push URL) |
+
+Click **Create**. Akamai immediately sends a `type: "notification.test"` connectivity probe. Flashduty responds `200 OK` to pass validation without creating an alert.
+
+</Step>
+
+<Step title="Attach the channel to a Web Security Analytics alert">
+
+**Where**: Akamai Control Center › Security › Security Analytics › Security Center › Web Security Analytics › select your security configuration › **Statistics** › **Alerts**
+
+1. Open an existing alert rule, or create a new rule with your desired Filter and Threshold
+2. Open the **Settings** tab and click **Add notification channel** under **Send alerts to**
+3. Select the `Flashduty` channel you created (if it does not appear, confirm its status is toggled **On / Available** in Security Notification Settings)
+4. Enable the alert rule and click **Save**
+
+</Step>
+
+<Step title="Verify trigger and recovery">
+
+Trigger a security event matching your alert threshold and confirm Flashduty receives the alert. Once the condition subsides, confirm Akamai sends `status: "Cleared"` and Flashduty automatically closes the same alert.
+
+</Step>
+</Steps>
+
+## Alert Key and lifecycle
+
+Flashduty derives the **Alert Key** as follows so trigger, update, and recovery deliveries correlate to the same Flashduty alert:
+
+1. **Primary identity**: The vendor-assigned `AlertID` extracted from `(AlertID: <id>)` in `description`. Changes to alert description prose, `priority`, `name`, `idempotency`, or `portalLink` timestamps do not change the Alert Key.
+2. **Fallback identity**: Only when `AlertID` is absent from `description`, Flashduty hashes `account.accountId` together with `configSelector` and `hash` parsed from `portalLink`.
+3. **Missing identity**: Requests missing both `AlertID` and `portalLink` `hash`, or missing a valid `status`, are rejected (`400 Bad Request`) rather than assigned a random key.
+
+Lifecycle mapping (case-insensitive):
+
+| Akamai field | Meaning | Flashduty action |
+| :--- | :--- | :--- |
+| `type: "notification.test"` | Endpoint validation probe on channel creation | Responds `200 OK`; creates no alert |
+| `status: "Triggered"` (also accepts `Active` / `Firing` / `Updated`) | Alert fired or ongoing | Triggers or updates the alert |
+| `status: "Cleared"` (also accepts `Resolved` / `Ok`) | Alert condition cleared | Recovers and closes the alert |
+
+## Severity mapping
+
+Flashduty maps the Akamai `priority` field (case-insensitive) to Flashduty severity and preserves the raw value in the `akamai_priority` label. Recovery is determined solely by `status`, independent of `priority`:
+
+| Akamai `priority` | Flashduty severity |
+| :--- | :--- |
+| `P1`, `High`, `Critical` | Critical |
+| `P2`, `Medium` | Warning |
+| `P3`, `Low` | Info |
+| Empty or unknown | Warning |
+
+To customize severity mapping, configure rules on `akamai_priority` in the Flashduty integration settings, or append `&severity=Critical` (or `Warning` / `Info`) to the push URL.
+
+## Alert content and labels
+
+- **Title**: `name`, or `Akamai alert <alert_key>` when `name` is empty.
+- **Description**: `description` with the trailing `(AlertID: ...)` suffix removed.
+- **Event time**: Flashduty system time when the webhook is received.
+
+| Flashduty label | Akamai source field | Description |
+| :--- | :--- | :--- |
+| `alert_id` | `AlertID` extracted from `description` | Akamai alert identifier |
+| `alert_name` | `name` | Alert rule name |
+| `check` | `name` | Check name |
+| `resource` | `account.accountName` (fallback `config_id`, then `account_id`) | Affected resource |
+| `account_id` | `account.accountId` (fallback `portalLink` `accountId`) | Akamai account ID |
+| `account_name` | `account.accountName` | Akamai account name |
+| `config_id` | `portalLink` `configSelector` query param | AppSec security configuration ID |
+| `contract_type_id` | `portalLink` `contractTypeId` query param | Contract type ID |
+| `portal_link` | `portalLink` | Deep link to Web Security Analytics |
+| `akamai_priority` | `priority` | Raw Akamai priority value |
+
+## FAQ
+
+**Why does Akamai display `URL connection validation failed` when saving the channel?**
+
+Check two things:
+1. Select **Webhooks** (not **PagerDuty**) in **Security Notification Settings**, and use the push URL from the Flashduty **Akamai** integration.
+2. Keep the full `?integration_key=...` query parameter in **Link** instead of moving it to **Secret token**.
+
+**Why did channel creation succeed without marking "Receive the first event" complete in Flashduty?**
+
+Akamai's `notification.test` probe verifies connectivity only. Flashduty responds `200 OK` without creating an alert. Attach the channel to a Web Security Analytics alert rule and wait for a real alert to trigger.
+
+For more details on the Akamai side, see [Security Notification Settings](https://techdocs.akamai.com/security-notification-settings/docs/welcome) and [Channel integration](https://techdocs.akamai.com/security-notification-settings/docs/channel-integration).
