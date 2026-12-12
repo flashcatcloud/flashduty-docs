@@ -186,6 +186,7 @@ export const docMap = {
   Dbmarlin: `${alertBase}/dbmarlin.mdx`,
   Redash: `${alertBase}/redash.mdx`,
   Airbrake: `${alertBase}/airbrake.mdx`,
+  Akamai: `${alertBase}/akamai.mdx`,
   Opensearch: `${alertBase}/opensearch.mdx`,
   Logrocket: `${alertBase}/logrocket.mdx`,
   RedgateSqlMonitor: `${alertBase}/redgate-sql-monitor.mdx`,
