@@ -370,6 +370,8 @@ flashduty channel list [flags]   # List channels
 
 `--name` is a server-side, case-insensitive substring match over the channel name and description; use `--channel-name` for an exact name match. Other filters: `--channel-ids`, `--team-ids`, `--is-my-managed`, `--is-my-starred`, `--is-my-team`, `--is-brief` (only ID, name, description, and status, no pagination), `--orderby`, `--asc`, `--limit`, `--page`.
 
+`json`/`toon` mode prints the full channel record the API returns; to keep only some fields, project with `--fields` (for example `--fields channel_id,channel_name,team_name`). A misspelled field fails the command and lists the valid names — see "Field projections for structured output" below.
+
 ### channel escalate-rule-list — Escalation rule queries
 
 Escalation rule queries belong to the `channel` command group. Pass the channel ID as a positional argument:
@@ -961,6 +963,34 @@ In `json`/`toon` mode every record is printed in full, not clipped. To see only 
 
 `insight incident-export`: writes the filtered incident list as a CSV of header row plus data rows (redirect to a file; `--start-time`/`--end-time` take Unix seconds). The export endpoint returns a one-shot CSV with a server-side row cap. After writing, the command compares the CSV row count with the `incident-list` total for the same filter. On a shortfall, the CSV is still written, a `rows=N` line goes to stderr, and the command exits non-zero with the written and total counts. Narrow the time window and retry.
 
+### audit — Audit logs
+
+The `audit` command family queries the account's audit log: who did what and when, and which entries were writes or high-risk operations.
+
+```bash
+flashduty audit search [flags]      # Search audit logs in a time window
+flashduty audit operation-list      # List the auditable operation types, for use as --operation values
+```
+
+`search` returns rows newest first, and table output shows `TIME`, `PERSON`, `OPERATION`, and `DETAIL` (`-` when a row has no detail):
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `--since` / `--until` | Time window (human-friendly formats); the span may not exceed 90 days | `7d` / `now` |
+| `--person` | Filter by member ID | no filter |
+| `--operation` | Filter by exact operation name; comma-separate several. **Prefixes do not match** (`monitRule` finds no `monitRule:write:update`). Values come from the `name` field of `audit operation-list` | no filter |
+| `--is-write` | Only write operations; `--is-write=false` returns only read operations | both reads and writes |
+| `--is-dangerous` | Only high-risk operations | no filter |
+| `--request-id` | Narrow to a single request | no filter |
+| `--limit` | Rows per page, at most 99 | `20` |
+| `--page` | Page number | `1` |
+
+**Retention bounds what you can find.** An account keeps only its plan's audit retention: none on Free, 10 days on Standard, 30 days on Professional, and the license's setting on-premises. Rows older than the retention are never returned. The server moves the window start up to 00:00 (server time) of the oldest retained day, and a window that ends before that floor returns 0 rows.
+
+A 0-row result inside the retention period is therefore the final answer: don't shift the window, and don't query an earlier one looking for "more data". On SaaS a single `--since 31d` query already covers every audit log the account still has.
+
+`--page N` follows the server cursor from page 1, so page N is N requests, not a local slice; read `total` from the response when you need the count instead of paging through to count rows.
+
 ### Full command coverage
 
 Beyond the curated commands above, the CLI covers **all** Flashduty Open APIs through a spec-driven code generator, organized into top-level command groups by resource. Run `flashduty <group> --help` to browse them. `session export`, `safari send`, `safari watch`, `enrichment mapping-data-upload`, `safari skill-upload`, and `monit prometheus-api-v1-label-{label_name}-values` (see "Query Prometheus label values" below) are hand-written. In addition to the On-call domain (incident, oncall, change, channel, field, status-page, template, and more), it also covers:
@@ -1193,7 +1223,7 @@ Table view with no column truncation — useful for copy-paste or wide terminals
 
 ### Time-window note
 
-Commands that query a time range print the window they actually sent to stderr in the local timezone, for example `note: window 2026-10-08T14:00:00+08:00..2026-10-09T14:00:00+08:00 (1d, ended now)`. The parenthesised part carries the span and where the end sits relative to now (`ended 3m ago` / `ends in 2h`); when the window comes from a default rather than from `--since`/`--until` you typed, the note names that default (an `--progress` filter of open states only, or `--active`).
+Commands that query a time range print the window they actually sent to stderr in the local timezone, for example `note: window 2026-10-08T14:00:00+08:00..2026-10-09T14:00:00+08:00 (1d, ended now)`. The parenthesised part carries the span and where the end sits relative to now (`ended 3m ago` / `ends in 2h`); when the window comes from a default rather than from `--since`/`--until` you typed, the note names that default (an `--progress` filter of open states only, or `--active`). That part can also carry a limit on what the window can return, not just where it came from: `audit search` appends the account's audit retention (for example `; audit retention: 10d Standard, …; 0 rows inside retention is final`). When you see such a note, 0 rows in the window is the final result — don't shift the window and query again (see "audit — Audit logs" above).
 
 This covers `incident list`, `alert list`, `alert-event list`, `change list`, `audit search`, `insight`, `oncall`, `monit-query` (when its tool params carry an execution window), and every generated command whose `--start-time`/`--end-time` resolve. A command that leaves one side to `--data` or to the server default prints no note, because the window was never fully resolved by the CLI. A query with a single evaluation timestamp reads `note: instant <time> (…)` instead.
 
@@ -1207,7 +1237,7 @@ You control the size: lower the rows per page with `--limit` and fetch the rest 
 
 ### Field projections for structured output
 
-`--fields` is a global flag: every command accepts it in `json` or `toon` output, and it takes a comma-separated list of top-level fields to keep, applied to each row of a list or to the keys of a single record. The projection runs on the response: for a list envelope (row array named `items`, `docs`, or `list`, with only scalar paging fields beside it) it narrows that row array and leaves the paging fields intact; a field no row of the response carries is left out and stderr reports it as matching no key, listing the keys the output does carry; output that is neither an object nor a list of objects fails the command and tells you to drop `--fields`. Table output ignores `--fields`; when you pass the global flag, stderr notes that it does not apply. On a few commands `--fields` is a request-body field selector instead (such as `monit rule-update-fields`) and does not apply to the output.
+`--fields` is a global flag: every command accepts it in `json` or `toon` output, and it takes a comma-separated list of top-level fields to keep, applied to each row of a list or to the keys of a single record. The projection runs on the response: for a list envelope (row array named `items`, `docs`, or `list`, with only scalar paging fields beside it) it narrows that row array and leaves the paging fields intact; a field no row of the response carries is left out — the curated commands and the query commands that define their own `--fields` (`incident list`, `alert list`, `alert-event list`, `insight incidents`, `channel list`, `channel escalate-rule-list` and the rest of the table below) fail the command with the list of valid names, while every other command reports it on stderr as matching no key and lists the keys the output does carry; output that is neither an object nor a list of objects fails the command and tells you to drop `--fields`. Table output ignores `--fields`; when you pass the global flag, stderr notes that it does not apply. On a few commands `--fields` is a request-body field selector instead (such as `monit rule-update-fields`) and does not apply to the output.
 
 Without `--fields`, every command — the curated ones in the table below included — prints the records the API returned in full; there is no default compact projection. Each curated command defines its own `--fields` names (same meaning as the global flag). Every other command — all the generated ones included — applies `--fields` to the raw fields of the API response.
 
@@ -1217,6 +1247,7 @@ Without `--fields`, every command — the curated ones in the table below includ
 | `flashduty incident similar <id>` | `incident_id`, `num`, `title`, `incident_severity`, `progress`, `start_time`, `close_time`, `ack_time`, `alert_cnt`, `root_cause`, `score`, `detail_url` |
 | `flashduty incident detail <id>` | Full detail when `--fields` is omitted; only the selected fields when it is given |
 | `flashduty alert-event list` | `event_id`, `alert_id`, `event_severity`, `event_status`, `event_time`, `title` |
+| `flashduty channel list` | `channel_id`, `channel_name`, `team_id`, `team_name`, `creator_id`, `creator_name`, `description`, `status`, `is_private`, `is_starred`, `created_at`, `updated_at`, `last_incident_at`, `account_id`, `deleted_at`, `external_report_token`, `managing_team_ids`, `active_incident_highest_severity`, `auto_resolve_mode`, `auto_resolve_timeout`, `disable_auto_close`, `disable_outlier_detection`, `is_external_report_enabled`, `event_group`, `flapping`, `group`, `progress_to_incident_cnts` (each row is the full `ChannelItem` from the SDK; the error message lists the authoritative names) |
 | `flashduty channel escalate-rule-list <channel-id>` | `rule_id`, `rule_name`, `status`, `priority`, `filters` |
 | `flashduty insight incidents` | `incident_id`, `title`, `severity`, `channel_name`, `seconds_to_ack`, `seconds_to_close`, `notifications` |
 
