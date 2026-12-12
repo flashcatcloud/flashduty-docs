@@ -94,7 +94,7 @@ func main() {
 
 ## 创建客户端
 
-`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。
+`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。文件上传对这个超时的用法不同：它是「多久没有进展」的上限，不是整次上传的总时长（见下方 `WithTimeout`）。
 
 ```go
 client, err := flashduty.NewClient("YOUR_APP_KEY",
@@ -112,7 +112,7 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 | Option | 说明 |
 |--------|------|
 | `WithBaseURL(raw string)` | 覆盖 API 基础地址（默认 `https://api.flashcat.cloud`）。私有化部署用它指向自有网关；地址可带路径前缀（如 `https://gateway.example.com/api`，请求会打到 `/api/<endpoint>`，结尾带不带 `/` 均可）；非法 URL 会在 `NewClient` 阶段报错 |
-| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时 |
+| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时（默认 30 秒）。文件上传（`Sessions.UploadAttachment`、`Skills.WriteUpload`、`AlertEnrichment.MappingDataWriteUpload`）把它当作**无进展上限**：连续 `d` 没有读到数据，或正文发完后 `d` 内等不到响应，才判定失败；上传总时长不受限。传 `0` 表示不设上限 |
 | `WithUserAgent(ua string)` | 设置每个请求携带的 `User-Agent` 头 |
 | `WithHTTPClient(hc *http.Client)` | 替换底层 `*http.Client`；传入 `nil` 时忽略 |
 | `WithTransport(rt http.RoundTripper)` | 设置自定义 `http.RoundTripper`，是接入重试、缓存、链路追踪、限流等中间件的惯用切入点；传入 `nil` 时忽略 |
@@ -183,6 +183,10 @@ client, err := flashduty.NewClientWithAccessToken(accessToken,
 | `client.Issues` | RUM 问题 |
 | `client.Resources` | RUM 资源 |
 | `client.SessionReplay` | RUM 会话回放 |
+| `client.BehaviorEvents` | RUM 行为事件：增删改查、隐藏/取消隐藏、历史、预览与原始点击 |
+| `client.Funnels` | RUM 漏斗：保存的漏斗增删改查，以及查询、分步、流失原因与趋势 |
+| `client.Heatmaps` | RUM 热力图：页面列表、点击热区、元素、滚动与背景图 |
+| `client.UserLookup` | RUM 用户查找：按用户查会话、事件与路径 |
 | `client.Sourcemaps` | RUM Sourcemap |
 
 <Note>
@@ -230,9 +234,10 @@ client, err := flashduty.NewClientWithAccessToken(accessToken,
 
 ### AI SRE 产物
 
-`client.Artifacts` 对应 `/safari/artifact/*` 的 11 个操作：画廊读取侧 `ReadGet`、`ReadList`、`ReadGetFileState`；文件侧 `ReadSign`、`ReadStream`；写入侧 `WritePublish`、`WriteUpdate`、`WriteDelete`；公开分享 `WriteShareEnable`、`WriteShareRevoke`、`WriteShareSync`。
+`client.Artifacts` 对应 `/safari/artifact/*` 的 11 个操作：画廊读取侧 `ReadGet`、`ReadList`、`ReadGetFileState`；文件侧 `ReadSign`、`Download`；写入侧 `WritePublish`、`WriteUpdate`、`WriteDelete`；公开分享 `WriteShareEnable`、`WriteShareRevoke`、`WriteShareSync`。
 
-- `ReadStream` 凭签名 token 下载或预览文件，成功响应体是文件而非 JSON 信封，原始字节放在 `Response.Raw`。
+- `ReadSign` 返回签名 URL，`download_url` 里的 `t` 就是下载 token。`Download(ctx, token)` 用这个 token 取文件字节，返回 `io.ReadCloser`，由调用方负责 `Close`。响应体是任意类型、任意大小的文件，SDK 不解码也不缓存；文件名在响应头的 `Content-Disposition` 里。
+- `Download` 的超时按「无进展」计，不限制整次传输的总时长；需要硬性上限时给 `ctx` 设超时。非 2xx 返回类型化错误，与 JSON 请求一致。
 - 公开分享的快照会过期：`share_enabled` 为 true 且 `share_file_id` 与 `file_id` 不一致时，调用 `WriteShareSync` 把快照刷新为最新内容。
 - 相关导出类型：`PublishedArtifactItem`、`ArtifactShareState`、`SignedURLs`，以及各 `Artifact*Request` / `Artifact*Response`。
 - 产物列表用自己的 `Page` / `Limit` 翻页，见[分页](#分页)；可见范围、签名有效期与分享规则见 [查询产物列表](/zh/api-reference/ai-sre/artifacts/artifact-read-list) 与 [下载或预览文件](/zh/api-reference/ai-sre/artifacts/artifact-read-stream)。
@@ -314,7 +319,7 @@ out, _, err := client.DataSources.ToolsInvoke(ctx, req)
 
 `client.DataSources.ReadPrometheusLabelValues(ctx, dataSourceID, labelName)`（`GET /monit/prometheus/api/v1/label/{label_name}/values`）通过监控代理列出某个 Prometheus 兼容数据源上单个标签的全部取值：标签名放在 URL 路径上（SDK 会做路径转义），目标数据源由 `X-DSID` 请求头指定——SDK 用 `dataSourceID` 自动设置该头（传 `0` 或 `labelName` 为空都直接报错）。
 
-- 它的成功响应体不是 Flashduty `{request_id, data}` 信封：响应直接解码为 `PrometheusLabelValuesResponse`（`status` 为 `success` 时 `data` 是标签值字符串数组；为 `error` 时携带 `errorType` 与 `error`）。`Sessions.Subscribe`、`Sessions.Export` 与 `Artifacts.ReadStream` 同样直接返回流或文件。
+- 它的成功响应体不是 Flashduty `{request_id, data}` 信封：响应直接解码为 `PrometheusLabelValuesResponse`（`status` 为 `success` 时 `data` 是标签值字符串数组；为 `error` 时携带 `errorType` 与 `error`）。`Sessions.Subscribe`、`Sessions.Export` 与 `Artifacts.Download` 同样直接返回流或文件。
 - 任何非 2xx 响应都按原文放进 `*ErrorResponse.Message`（`Code` 通常为空），平台的 `text/plain` 与数据源自身的 JSON 错误形态一视同仁。
 
 空结果的含义（未带 `X-DSID` 或集群内 Edge 版本过低）与所需 Edge 版本见 [查询 Prometheus 标签值列表](/zh/api-reference/monitors/data-sources/monit-prometheus-read-label-values)。
@@ -592,6 +597,10 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 附件必须挂在已存在的会话下。要在第一条消息之前上传附件，先用 `WriteCreate`（`POST /safari/session/create`）建一个空会话：`AppName` 必填，`EntryKind` 取 `web`、`im`、`api` 或 `automation`，`TeamID` 创建后不可修改。
 
 `UploadAttachment`（`POST /safari/attachment/upload`）把文件存到某个会话下。`SessionAttachmentUploadRequest` 的 `SessionID`、`File`、`Filename` 都必填，单个文件最大 50 MB。返回的 `SessionAttachment` 用 `FilePart()` 转成 `SessionMessagePart`，直接放进下一条消息的 `Parts`：
+
+<Note>
+50 MB 的附件不受 30 秒总时长限制：上传把 `WithTimeout` 当作无进展上限，慢速上行的大文件只要还在持续发送就不会被切断。真正卡住时返回 `flashduty: upload to <url> made no progress for 30s: context deadline exceeded`，用 `errors.Is(err, context.DeadlineExceeded)` 即可判定。需要硬性总时长上限时，改为给 `ctx` 设 `context.WithTimeout`，它照常生效。
+</Note>
 
 ```go
 att, _, err := client.Sessions.UploadAttachment(ctx, &flashduty.SessionAttachmentUploadRequest{

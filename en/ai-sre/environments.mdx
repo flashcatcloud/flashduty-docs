@@ -197,8 +197,34 @@ The setup guide automatically fills in the real `TOKEN` and `URL`. The examples 
 </Tabs>
 
 <Note>
-Both `connect-url` and `install_script_url` are issued dynamically by the platform rather than being fixed addresses. Private or air-gapped deployments can replace the install-script distribution source with an internal mirror, but the mirror must serve `install.sh`, `releases/latest`, and `releases/download/<version>/...` release assets; Windows installs from `install.ps1`, which the same mirror must serve too.
+Both `connect-url` and `install_script_url` are issued dynamically by the platform rather than being fixed addresses. Private or air-gapped deployments can replace the install-script distribution source with an internal mirror. The mirror must serve:
+
+- `install.sh`, `install.ps1` (for Windows), and `releases/latest` (the newest version tag) at its root;
+- under every version directory `releases/download/<version>/`: the platform archives, `checksums.txt`, and **`checksums.txt.sig`**.
+
+Don't leave out `checksums.txt.sig`. Self-update installs only releases signed by the Flashduty trust root, so when the mirror lacks that file the upgrade is refused as unsigned and the Runner stays on its current version (see [Command signing and the trust root](#command-signing-and-the-trust-root)). A fresh install, and a manual re-run of the install command, only compare the archive's SHA-256 against `checksums.txt` and check no signature — which is why a missing file shows up as "installs fine, never upgrades".
+
+Self-update downloads from the release source configured on the platform, not from the mirror the install used. For a private deployment, point both the install-script address and the release mirror at the same internal mirror, or upgrades will not work.
 </Note>
+
+### Command signing and the trust root
+
+Runner executes only commands signed by the platform. It embeds the Flashduty trust root, and on connect the server presents a **command key certificate** signed by that root. The certificate names the hostnames this deployment is reachable at, and may carry an expiry. Runner checks the certificate's signature, that it has not expired, and whether its hostname list contains the hostname Runner actually dialed; if any check fails, Runner disconnects, reconnects, and executes nothing. Once connected, every command from the server must also carry a signature bound to this connection; a signature made for another connection, a replayed message, or a timestamp too far from the server's clock is dropped.
+
+So neither a Runner token nor the ability to publish a message onto the platform's internal channel is enough to make a Runner execute anything. There is no switch to turn this off.
+
+A private deployment also needs the platform to issue a command key certificate for it; without one, AI SRE refuses to start, so have it issued before you go live. At runtime, two conditions apply:
+
+- **Dial a hostname the certificate names**: whichever hostname Runner dials must be listed in the certificate (case-insensitive). If Runner dials `runner.example.com` and the certificate covers only `api.example.com`, the connection is refused.
+- **Don't rewrite the hostname in a reverse proxy**: don't have the proxy replace Host with an internal name, and don't route through a public hostname the certificate doesn't cover. Runner checks the hostname it dialed.
+
+When a check fails, the Environment stays **Pending** and the Runner log shows `server command key rejected`. The rest of the line gives the reason:
+
+| Log line | Meaning and fix |
+|---|---|
+| `server sent no command key` | The platform it connected to predates command signing. Upgrade the server side. |
+| `command key is certified for [a] not for "b"` | The certificate covers hostname a, but Runner connected as b. Use a hostname the certificate covers, or have the platform issue a certificate for your hostname. |
+| `command key certificate expired at ...` | The certificate has expired. Contact Flashduty to renew it, then reconnect. |
 
 ### Connect to a private endpoint with a self-signed certificate
 
@@ -295,7 +321,7 @@ After the Runner starts, it continuously sends heartbeats. List statuses mean:
 When you see `Degraded`, first check CPU, memory, and disk load on the Runner's host, and whether a long-running task is monopolizing the executor. It doesn't block the session, but staying in this state for a while means that host can't keep up with its current task volume.
 </Tip>
 
-When a newer version is available, the Runner downloads, verifies, and replaces itself. Re-running the install command also upgrades manually.
+When a newer version is available, the Runner downloads, verifies, and replaces itself. It installs only releases signed by the platform: if your private mirror lacks `checksums.txt.sig`, the automatic upgrade fails and the Runner stays on its current version, logging `upgrade to <version> is not signed`. Re-running the install command by hand installs that version, but automatic upgrades keep failing until the mirror carries the signature file.
 
 To pin a specific version, add `--version <tag>` to the install command (equivalent to the `VERSION` environment variable), for example `--version v0.0.5`; re-running the same command switches to that version. To opt out of automatic upgrades, turn them off on the Runner: on a systemd install write `FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true` into `/etc/flashduty-runner/env`, on Docker pass `-e FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true`, or use the `--disable-auto-update` flag; restart to apply. Once it's off, versions change only when you re-run the install command (optionally with `--version`).
 
@@ -366,9 +392,9 @@ The rules file's top-level key is `permission`, mapping **glob patterns to `allo
 ```yaml
 permission:
   "*": "deny"
-  "kubectl get *": "allow"
-  "kubectl describe *": "allow"
-  "cat *": "allow"
+  "kubectl get pods *": "allow"
+  "kubectl describe pod *": "allow"
+  "cat /var/log/*": "allow"
 ```
 
 Rule semantics:
@@ -377,6 +403,9 @@ Rule semantics:
 - rules apply everywhere a command can appear: pipelines (`cmd1 | cmd2`), `$(...)`/backtick command substitution, process substitution, arithmetic expansion, and write-redirect targets. So the rules gate `echo x > /etc/passwd` the same way as running a command. Read redirects alone aren't blocked;
 - commands are matched after shell normalization, so spacing differences do not affect matching;
 - **the most specific rule wins**: the pattern with the longest literal prefix before its first `*` is tried first. The catch-all `"*"` is always tried last, and the first matching rule applies;
+- **a wider glob is no limit at all**: `kubectl get *` also allows `kubectl get secrets -o yaml` and `kubectl get --raw ...`, and `find *` allows `find / -exec ...`. Allow only the narrow form the job needs, such as `kubectl get pods *` or `cat /var/log/*`;
+- **stdio MCP servers are governed by the same rules**: their command line (command plus arguments) is matched as one shell command; when it is denied, the server does not start and you see `command denied: ...`;
+- **when any deny rule exists, requests that set certain environment variables are refused**: `PATH`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `BASH_FUNC_*`, `LD_*`, and `DYLD_*` all make the command fail with `environment variable <name> denied: it runs code outside the checked command`, because those variables can run code the command text does not show. Nothing is checked when there is no deny rule;
 - the file is loaded **once, at Runner startup** — edit the rules and restart the Runner for changes to take effect; there is no hot reload;
 - the flag/env var might be set while the file is missing, malformed, or has no rules under the `permission` key. In that case the Runner **refuses to start** (fails closed) instead of silently allowing every command. Pointing the Runner at a permission config is a deliberate request to restrict it, so a broken config surfaces as an error instead of a silent security gap.
 
@@ -387,12 +416,15 @@ Deny everything by default, then explicitly allow only what you need:
 ```yaml
 permission:
   "*": "deny"
-  "kubectl get *": "allow"
-  "kubectl describe *": "allow"
+  "kubectl get pods *": "allow"
+  "kubectl get events *": "allow"
+  "kubectl describe pod *": "allow"
   "kubectl logs *": "allow"
-  "cat *": "allow"
+  "cat /var/log/*": "allow"
   "ls *": "allow"
 ```
+
+Write each rule to the granularity you actually use. Replacing them with `kubectl get *` also allows `kubectl get secrets -o yaml`, and `cat *` opens every file the Runner's user can read on that machine.
 </Accordion>
 <Accordion title="Trust mode (for dedicated/isolated environments)" icon="unlock">
 Equivalent to not setting `--permission-config` at all, but lets you carve out explicit exceptions:
@@ -404,6 +436,8 @@ permission:
 ```
 
 Suitable when the Runner runs in an isolated VM/container with limited blast radius, or when fast incident response matters more than restricting permissions.
+
+A deny entry here is a guardrail, not a boundary: a denied command is usually reachable another way. Use strict mode when you need real limits.
 </Accordion>
 <Accordion title="Read-only mode (for monitoring only)" icon="eye">
 Allow only read-only commands — suitable when the Runner should observe but never modify state:
@@ -411,9 +445,9 @@ Allow only read-only commands — suitable when the Runner should observe but ne
 ```yaml
 permission:
   "*": "deny"
-  "cat *": "allow"
-  "head *": "allow"
-  "tail *": "allow"
+  "cat /var/log/*": "allow"
+  "head /var/log/*": "allow"
+  "tail /var/log/*": "allow"
   "ls": "allow"
   "ls *": "allow"
   "grep *": "allow"
@@ -482,6 +516,8 @@ When troubleshooting Runner issues, start with the **Status** and **Last heartbe
 </Accordion>
 <Accordion title="Runner stays Pending" icon="wrench">
   Pending means this Environment has never connected successfully. Confirm that the install command completed, the Token belongs to this Environment, and the `URL` is reachable from the target machine. If you configured permissions, also confirm that the file exists and the YAML parses.
+
+  If all of that holds, check the Runner log for `server command key rejected` (`journalctl -u flashduty-runner` for a systemd install, `docker logs flashduty-runner` for Docker, and `~/.flashduty-runner/runner.log` for a macOS install). This means the command key certificate the server presented failed verification. The usual cause is a hostname that doesn't match the certificate, or a reverse proxy that rewrites Host. The rest of the log line names the reason; see [Command signing and the trust root](#command-signing-and-the-trust-root).
 </Accordion>
 <Accordion title="Logs show certificate signed by unknown authority" icon="shield-xmark">
   The private endpoint's certificate is not trusted by Runner. Prefer adding the CA that issued the certificate to the trust store of the Runner host or container. If the endpoint uses a self-signed certificate inside a trusted private network, you can instead explicitly enable `FLASHDUTY_RUNNER_INSECURE_SKIP_TLS_VERIFY` as described above. Restart the service for a systemd deployment, recreate the container with the new environment variable for Docker, or restart the process for a manual deployment.

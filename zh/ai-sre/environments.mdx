@@ -197,8 +197,34 @@ AI SRE 提供两类运行环境：
 </Tabs>
 
 <Note>
-`connect-url` 与 `install_script_url` 都由平台动态下发，不是固定地址。私有化或离线部署可以把安装脚本分发源替换为内部镜像，但镜像需要同时提供 `install.sh`、`releases/latest` 与 `releases/download/<version>/...` release assets；Windows 的安装脚本是 `install.ps1`，同一份镜像需要一并提供。
+`connect-url` 与 `install_script_url` 都由平台动态下发，不是固定地址。私有化或离线部署可以把安装脚本分发源替换为内部镜像，镜像需要提供：
+
+- 根目录的 `install.sh`、Windows 用的 `install.ps1` 与 `releases/latest`（最新版本号）；
+- 每个版本目录 `releases/download/<version>/` 下的平台压缩包、`checksums.txt`，以及 **`checksums.txt.sig`**。
+
+`checksums.txt.sig` 不能漏。Runner 自动升级只接受带平台签名的版本，镜像缺少这个文件时，升级会因为「未签名」被拒绝，Runner 停在当前版本不动（详见[命令签名与信任根](#命令签名与信任根)）。首次安装和手动重跑安装命令只用 `checksums.txt` 校验压缩包的 SHA-256，不校验签名，所以漏镜像一个文件的表现是「装得上、升不上去」。
+
+自动升级从平台配置的发布源取包，不沿用安装时用的镜像。私有化部署要让安装脚本地址和发布镜像指向同一个内部镜像，升级才走得通。
 </Note>
+
+### 命令签名与信任根
+
+Runner 只执行平台签名过的指令。它内置一枚平台信任根，连接时由服务端下发一张该信任根签发的**命令密钥证书**，证书写明了这个部署的访问域名，有的还带有效期。Runner 核对证书的签名、是否仍在有效期内，以及证书里的域名是否就是自己实际连接的域名；任何一项不通过就断开重连，不执行任何指令。连接建立后，每条服务端指令还必须带签名，签名绑定本次连接；换到别的连接、重放、或时间戳偏差过大都会被丢弃。
+
+因此，拿到 Token，或者能往平台的内部消息通道里投递消息，都不足以让 Runner 执行命令。这一层没有开关，不能关闭。
+
+私有化部署还需要平台为这次部署签发命令密钥证书，服务端没有这张证书时 AI SRE 无法启动，请在上线前完成签发。运行时要满足两个前提：
+
+- **访问域名与证书一致**：Runner 拨的是哪个域名，证书里就必须有哪个域名（不区分大小写）。Runner 拨 `runner.example.com`、证书只签了 `api.example.com`，连接会被拒绝。
+- **反向代理不改写域名**：不要让反向代理把 Host 改成内部主机名，也不要用与证书不一致的对外域名回源。Runner 校验的是它自己拨的域名。
+
+校验失败时，环境一直停在**等待中**，Runner 日志中有 `server command key rejected`。日志同时给出具体原因：
+
+| 日志内容 | 含义与处理 |
+|---|---|
+| `server sent no command key` | 对端平台版本不支持命令签名。升级服务端。 |
+| `command key is certified for [a] not for "b"` | 证书签的域名（a）与 Runner 实际连接的域名（b）不一致。改用证书里的域名访问，或让平台为您的域名重新签发证书。 |
+| `command key certificate expired at ...` | 证书已过期。联系 Flashduty 续期后重新建立连接。 |
 
 ### 连接使用自签证书的私有化端点
 
@@ -295,7 +321,7 @@ Runner 启动后会持续发送心跳。列表状态含义如下：
 看到 `性能下降` 时，先检查 Runner 所在主机的 CPU、内存与磁盘负载，以及是否有长时间占用执行器的任务。它不阻断会话，但持续处于该状态说明这台主机已经吃不消当前的任务量。
 </Tip>
 
-发现新版本时，Runner 会自行下载、校验并替换。手动重跑安装命令也可升级。
+发现新版本时，Runner 会自行下载、校验并替换。它只接受带平台签名的版本：私有镜像缺少 `checksums.txt.sig` 时，自动升级会失败并停在当前版本，日志报 `upgrade to <version> is not signed`。手动重跑安装命令可升到该版本，但之后的自动升级仍然不会生效，直到镜像补齐签名文件。
 
 需要把版本钉在某一版时，在安装命令里加 `--version <tag>`（等价于环境变量 `VERSION`），例如 `--version v0.0.5`；带同一条命令重跑即可装到该版本。不希望自动升级时，在 Runner 上关掉它：systemd 部署在 `/etc/flashduty-runner/env` 写入 `FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true`，Docker 部署加 `-e FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true`，也可以直接用启动参数 `--disable-auto-update`，重启后生效。关掉之后版本由您自己决定——重跑安装命令（可带 `--version`）才会换版本。
 
@@ -366,9 +392,9 @@ flashduty-runner run \
 ```yaml
 permission:
   "*": "deny"
-  "kubectl get *": "allow"
-  "kubectl describe *": "allow"
-  "cat *": "allow"
+  "kubectl get pods *": "allow"
+  "kubectl describe pod *": "allow"
+  "cat /var/log/*": "allow"
 ```
 
 规则语义：
@@ -377,6 +403,9 @@ permission:
 - 规则会应用到命令的每一处出现——管道（`cmd1 | cmd2`）、`$(...)`/反引号命令替换、进程替换、算术展开，以及写入重定向目标（例如 `echo x > /etc/passwd` 会像执行命令一样被拦截；读重定向本身不会额外拦截）；
 - 命令按规范化后的 shell 片段匹配，空格差异不会影响匹配；
 - **最具体的规则优先**：第一个 `*` 之前字面前缀最长的模式最先被尝试匹配，兜底规则 `"*"` 始终最后尝试，第一个匹配的规则生效；
+- **glob 放宽等于没有限制**：`kubectl get *` 同时也放行 `kubectl get secrets -o yaml` 和 `kubectl get --raw ...`，`find *` 放行 `find / -exec ...`。只放行业务真正需要的窄形式，例如 `kubectl get pods *`、`cat /var/log/*`；
+- **同样作用于 stdio MCP 服务器**：stdio MCP 的命令行（命令加参数）会按一条 shell 命令匹配，被拒时该服务器起不来，报 `command denied: ...`；
+- **存在 deny 规则时，请求设置特定环境变量会被拒绝**：`PATH`、`BASH_ENV`、`ENV`、`SHELLOPTS`、`BASHOPTS`、`PS4`、`PROMPT_COMMAND`、`BASH_FUNC_*`、`LD_*`、`DYLD_*` 都会让命令被拒（`environment variable <名称> denied: it runs code outside the checked command`），因为这些变量能在命令文本之外执行代码。没有 deny 规则时不检查；
 - 该文件仅在 Runner **启动时加载一次**——修改规则后需要重启 Runner，新规则才会生效，不支持热重载；
 - 若指定了该 flag/环境变量，但文件缺失、格式错误，或未在 `permission` 键下定义任何规则，Runner 会**拒绝启动**（fail closed），而不是静默放行所有命令：显式配置权限即代表明确希望限制执行范围，配置写错时应当报错而非留下安全隐患。
 
@@ -387,12 +416,15 @@ permission:
 ```yaml
 permission:
   "*": "deny"
-  "kubectl get *": "allow"
-  "kubectl describe *": "allow"
+  "kubectl get pods *": "allow"
+  "kubectl get events *": "allow"
+  "kubectl describe pod *": "allow"
   "kubectl logs *": "allow"
-  "cat *": "allow"
+  "cat /var/log/*": "allow"
   "ls *": "allow"
 ```
+
+每一条都写到您实际要用的粒度。换成 `kubectl get *` 就等于连 `kubectl get secrets -o yaml` 一起放行，`cat *` 等于放开整台机器上 Runner 有权读的文件。
 </Accordion>
 <Accordion title="信任模式（用于专属/隔离环境）" icon="unlock">
 等价于完全不设置 `--permission-config`，但允许显式声明例外：
@@ -404,6 +436,8 @@ permission:
 ```
 
 适用于 Runner 运行在隔离 VM/容器、影响范围有限，或更看重响应速度而非限制权限的场景。
+
+这里的 deny 只是护栏，挡不住有心的调用方：被拒的命令通常能换一种写法或换一个程序走到同样的结果。需要真正的约束时用严格模式。
 </Accordion>
 <Accordion title="只读模式（仅用于监控）" icon="eye">
 只放行只读命令，适合仅用于观测、不希望 Runner 修改任何状态的场景：
@@ -411,9 +445,9 @@ permission:
 ```yaml
 permission:
   "*": "deny"
-  "cat *": "allow"
-  "head *": "allow"
-  "tail *": "allow"
+  "cat /var/log/*": "allow"
+  "head /var/log/*": "allow"
+  "tail /var/log/*": "allow"
   "ls": "allow"
   "ls *": "allow"
   "grep *": "allow"
@@ -482,6 +516,8 @@ permission:
 </Accordion>
 <Accordion title="Runner 一直等待首次连接" icon="wrench">
   等待中说明这个环境从未成功连接过。请确认安装命令完整执行、Token 属于这个环境、`URL` 从目标机器可达。如果使用了权限配置，也要确认配置文件存在且 YAML 可解析。
+
+以上都正常时，查 Runner 日志里有没有 `server command key rejected`（systemd 安装用 `journalctl -u flashduty-runner`，Docker 用 `docker logs flashduty-runner`，macOS 安装看 `~/.flashduty-runner/runner.log`）。这条报错表示服务端下发的命令密钥证书没有通过校验，最常见的原因是您访问的域名与证书里的域名不一致，或反向代理改写了 Host。日志后半句会写明具体原因，处理办法见[命令签名与信任根](#命令签名与信任根)。
 </Accordion>
 <Accordion title="日志提示 certificate signed by unknown authority" icon="shield-xmark">
   私有化端点的证书未被 Runner 信任。优先把签发该证书的 CA 加入 Runner 所在系统或容器的信任库；如果端点使用自签证书且位于可信私有网络内，也可以按上文说明显式开启 `FLASHDUTY_RUNNER_INSECURE_SKIP_TLS_VERIFY`。systemd 部署需要重启服务，Docker 部署需要用新的环境变量重新创建容器，手动运行的进程需要重新启动。
