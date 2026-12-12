@@ -215,6 +215,16 @@ For the permissions each direction needs, how `integration_key` may be used, and
 
 For the publish flow and how long drafts are kept, see [Create a status page draft](/en/api-reference/on-call/status-pages/status-page-draft-create).
 
+### Status page addresses
+
+Status page read and create responses carry `URLs` (`StatusPageURLs`): on the `StatusPageInfoResponse` returned by `Info`, on the `CreateStatusPageResponse` returned by `Create`, and on every `StatusPageItem` in the `ReadPageList` list.
+
+- `Cn` and `Intl` are the addresses on the mainland China and international hosts. They appear only on deployments that serve both hosts, and only for public pages. `Default` is the deployment's single-host address: public pages use it when the deployment has no split hosts, and internal pages (the console link, which requires sign-in) always use it.
+- `CustomDomain` appears only while the custom domain is verified and routed to this page. A key with no address is omitted, so check for an empty string before you use one.
+- When you hand out a status page link, use the value from `URLs`; don't build one from `URLName`.
+
+For configuring a custom domain and when it takes effect, see [Configure status page basics](/en/on-call/statuspage/create-manage-page#custom-domain).
+
 ### Knowledge
 
 `client.Knowledge` covers the 9 operations under `/safari/knowledge/*`: on the knowledge side `PackReadGet`, `PackReadList`, `PackWriteEnsure`, `PackWriteUpdate`, and `PackWriteDelete`; on the file side `FileReadGet`, `FileReadList`, `FileWritePut`, and `FileWriteDelete`.
@@ -229,7 +239,7 @@ For the publish flow and how long drafts are kept, see [Create a status page dra
 - `ReadSign` returns signed URLs; the `t` query parameter of `download_url` is the download token. `Download(ctx, token)` fetches the file bytes with that token and returns an `io.ReadCloser` the caller must close. The body is a file of any content type and size, never decoded or buffered, and the file name is in the `Content-Disposition` response header.
 - `Download` bounds the timeout by inactivity, not by the whole transfer; set a `ctx` deadline when you need a hard cap. Non-2xx responses return a typed error, like JSON calls.
 - A public-share snapshot can go stale: when `share_enabled` is true and `share_file_id` differs from `file_id`, call `WriteShareSync` to refresh the snapshot with the latest content.
-- Exported types: `PublishedArtifactItem`, `ArtifactShareState`, `SignedUrLs`, and the various `Artifact*Request` / `Artifact*Response` structs.
+- Exported types: `PublishedArtifactItem`, `ArtifactShareState`, `SignedURLs`, and the various `Artifact*Request` / `Artifact*Response` structs.
 - The artifact list pages with its own `Page` / `Limit`, see [Pagination](#pagination); for visibility, signed-URL lifetime, and sharing rules, see [List artifacts](/en/api-reference/ai-sre/artifacts/artifact-read-list) and [Download or preview a file](/en/api-reference/ai-sre/artifacts/artifact-read-stream).
 
 ### Automation rules
@@ -276,7 +286,7 @@ For the data source types, Edge version requirements, and request body cap, see 
 Beyond application management, `client.Applications` (RUM applications) covers the five RUM remote configuration methods: `RemoteConfigReadGet`, `RemoteConfigReadHistoryList`, `RemoteConfigReadPreview`, `RemoteConfigWriteUpdate`, and `RemoteConfigWriteHistoryRevert`.
 
 - Main types: `RemoteConfig` (`enabled`, `activation`, `default`, `rules`, `custom`, `refresh_on_foreground`), `RemoteConfigValues` (the capture and sampling knobs a configuration can set), `RemoteConfigRule` (`match` conditions plus the `set` values), `RemoteConfigHistoryItem` (with `version`, `reason`, `content_hash`, and `updated_by`), and the `GetRemoteConfigRequest` / `ListRemoteConfigHistoryRequest` / `PreviewRemoteConfigRequest` / `UpdateRemoteConfigRequest` / `RevertRemoteConfigRequest` structs with their matching `*Response` types.
-- The application's own `WriteCreate` / `WriteUpdate` / `ReadInfo` / `ReadInfos` / `ReadList` also carry `repositories` (`[]RUMApplicationRepository`, a body-only field): it links the application to the source code repositories that build it — ordered, first entry is the primary repository, at most 10 entries, each one a `Repo` (GitHub repository in `owner/name` form, required) plus an optional `Subdir` (the directory holding the application inside the repository — `.` is the repository root, an empty value is saved as `.`). Passing it on create establishes the links; on update, passing it replaces the whole list, an empty array clears the links, and omitting it leaves them unchanged; `ReadInfo` / `ReadInfos` / `ReadList` echo it back on `RUMApplicationItem`. Linking grants no access by itself: AI sessions can only read repositories granted to the account's GitHub App installations. This field is currently available through the API and SDK only; the console's application management page does not expose repository links.
+- The application's own `WriteCreate` / `WriteUpdate` / `ReadInfo` / `ReadInfos` / `ReadList` also carry `repositories` (`[]RUMApplicationRepository`, a body-only field): it links the application to the source code repositories that build it — ordered, first entry is the primary repository, at most 10 entries, each one a `Repo` (GitHub repository in `owner/name` form, required) plus an optional `Subdir` (the directory holding the application inside the repository — `.` is the repository root, an empty value is saved as `.`), plus an optional `Paths` (the page URL path prefixes that repository serves, needed only when the pages come from several repositories: a page belongs to the repository with the longest matching prefix; at most 20 prefixes per repository, up to 255 characters each, starting with `/` and free of a query, fragment, whitespace, backslash, and `.` or `..` segments; a prefix can appear on only one repository; omitted when empty). Passing it on create establishes the links; on update, passing it replaces the whole list, an empty array clears the links, and omitting it leaves them unchanged; `ReadInfo` / `ReadInfos` / `ReadList` echo it back on `RUMApplicationItem`. Linking grants no access by itself: AI sessions can only read repositories granted to the account's GitHub App installations. This field is currently available through the API and SDK only; the console's application management page does not expose repository links.
 - For the preview matching rules, see [Preview remote config](/en/api-reference/rum/applications/rum-application-remote-config-read-preview); for the validation on publish and revert, see [Update remote config](/en/api-reference/rum/applications/rum-application-remote-config-write-update).
 
 ### Data source tool invocation
@@ -358,6 +368,50 @@ Two behaviours to know before you write:
 - **Plan times take seconds or milliseconds.** `PlannedStartTime` / `PlannedEndTime` are `*int64`; either unit works, and `0` clears the time. The end cannot be earlier than the start.
 
 `UpdateChangeRequest.ChangeStatus` accepts only the current status or one it may move to; anything else is rejected. The valid values come from `next_statuses` in the `Info` response.
+
+## Call any operation from the OpenAPI table
+
+Application code uses the typed service methods. Reach for the generic entry point — the `openapi` subpackage plus `client.Call` — only when your program exposes the whole API generically, for example when you write your own MCP server or drive arbitrary calls from a script. The `openapi` package embeds the OpenAPI document shipped with the module: `Operations()` lists every operation, `Lookup(name)` returns one by name, `Operation.Request` splits an arguments object into a path and a JSON body, and `client.Call` sends the request and returns the raw `data` from the response envelope.
+
+```go
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	flashduty "github.com/flashcatcloud/go-flashduty"
+	"github.com/flashcatcloud/go-flashduty/openapi"
+)
+
+op, ok := openapi.Lookup("incident_list") // Access is openapi.Read
+if !ok {
+	return fmt.Errorf("unknown operation")
+}
+
+// Decode the arguments with UseNumber so 64-bit integers (IDs, Unix-second
+// timestamps) keep every digit.
+dec := json.NewDecoder(strings.NewReader(
+	`{"start_time":1780000000,"end_time":1780086400,"limit":20}`,
+))
+dec.UseNumber()
+var args map[string]any
+if err := dec.Decode(&args); err != nil {
+	return err
+}
+
+path, body, err := op.Request(args)
+if err != nil {
+	return err
+}
+data, resp, err := client.Call(ctx, op.Method, path, body)
+```
+
+- `Operation` gives you `Name`, `Method`, `Path` (with `{param}` placeholders), `Tag`, `Access`, `Input` (the arguments' JSON Schema), `Params`, and `TimeRange` (the arguments' start/end time pair, nil when there is none or more than one). An `openapi.Read` operation only reads; an `openapi.Write` operation changes data, so decide from `Access` whether to confirm before you call it.
+- `Operation.Request` substitutes path parameters into the path, puts query parameters in the query string, and sends the remaining arguments as the JSON body. A GET operation takes no remaining arguments and errors if you pass any. It does not support header parameters or non-JSON request bodies such as multipart uploads; those operations return an error, so use the typed method instead.
+- `client.Call` requires `path` to be relative to the base URL and to start with a single `/`. `body` is sent as is (nil sends no body), so integers wider than 2^53 keep every digit.
+- `data` is the raw `data` of the response envelope. A file response (CSV export, archive) returns nil `data` with the bytes on `Response.Raw`. Errors match the typed methods: `*ErrorResponse`, and `*RateLimitError` on 429.
+
+For how operation names map to endpoints, and for each endpoint's parameters and permissions, see the [Open API reference](/en/openapi/introduction).
 
 ## Response timestamps
 
