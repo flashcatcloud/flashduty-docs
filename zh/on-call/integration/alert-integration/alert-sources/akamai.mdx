@@ -1,0 +1,130 @@
+---
+title: "Akamai 告警集成"
+sidebarTitle: "Akamai"
+description: "通过 Akamai Security Notification Settings 的 Webhooks 通道将 Web Security Analytics 告警推送到 Flashduty On-call，告警解除时自动关闭。"
+keywords: ["告警集成", "Akamai", "Security Notification Settings", "Web Security Analytics", "App & API Protector", "Webhook", "WAF"]
+---
+
+Akamai **Security Notification Settings** 支持通过 **Webhooks** 通道实时推送 **Web Security Analytics**（App & API Protector / WAF / DoS）告警。告警触发（`Triggered`）时在 Flashduty 中打开或更新告警，告警解除（`Cleared`）时自动关闭对应告警；创建通道时 Akamai 发送的连通性校验请求（`notification.test`）会自动返回 `200 OK`，不产生告警事件。
+
+<div className="hide">
+
+## 在 Flashduty On-call
+
+您可通过以下两种方式获取集成推送地址，任选其一即可。
+
+### 使用专属集成
+
+1. 进入 Flashduty 控制台，选择 **协作空间**，打开一个协作空间
+2. 选择 **配置** → **集成数据** → **专属集成**，点击 **新增集成**
+3. 选择 **Akamai**，点击 **保存**
+4. 打开生成的集成卡片，复制 **推送地址**
+
+### 使用共享集成
+
+1. 进入 Flashduty 控制台，选择 **集成中心 → 告警事件**
+2. 选择 **Akamai**，填写集成名称
+3. 配置默认路由并选择协作空间；创建后可在 **路由** 中增加更多规则
+4. 点击 **保存**，复制生成的 **推送地址**
+
+</div>
+
+## 在 Akamai 中配置
+
+以下操作需要具备 **Security Notification Settings** 和 **Web Security Analytics** 告警管理权限的 Akamai Control Center 账号。
+
+<Steps>
+<Step title="在 Akamai 中创建 Webhooks 通知通道">
+
+**操作路径**：Akamai Control Center › Security › Security Analytics › Security Center › Tools › Security Notification Settings › **+ Add new channel**
+
+| 字段 | 填写 |
+| :--- | :--- |
+| 平台（Platform，必填） | 选择 **Webhooks**（请勿选择 PagerDuty） |
+| Name（必填） | 自定义通道名称，例如 `Flashduty` |
+| Link（必填） | 填入完整的 Flashduty 推送地址 `{integration_url}`（须保留 `?integration_key=...` 参数） |
+| Secret token（可选） | 留空即可（Flashduty 通过推送地址中的 `integration_key` 鉴权） |
+
+点击 **Create**。Akamai 会立即向推送地址发送一条 `type: "notification.test"` 的校验请求，Flashduty 自动返回 `200 OK` 完成通道验证且不会产生测试告警。
+
+</Step>
+
+<Step title="将通知通道绑定到 Web Security Analytics 告警规则">
+
+**操作路径**：Akamai Control Center › Security › Security Analytics › Security Center › Web Security Analytics › 选择目标安全配置 › **Statistics** › **Alerts**
+
+1. 打开已有告警规则，或点击新增按钮创建新规则并配置 Filter 与 Threshold
+2. 切换到 **Settings** 标签页，在 **Send alerts to** 区域点击 **Add notification channel**
+3. 选择刚才创建的 `Flashduty` 通道（若下拉列表中未显示，请先确认该通道在 Security Notification Settings 中处于 **On / Available** 状态）
+4. 开启规则开关并点击 **Save**
+
+</Step>
+
+<Step title="验证触发与恢复">
+
+等待或制造一次满足规则阈值的安全事件，确认 Flashduty 收到告警；待告警条件解除后，确认 Akamai 发送 `status: "Cleared"` 并将同一条 Flashduty 告警自动关闭。
+
+</Step>
+</Steps>
+
+## Alert Key 与生命周期
+
+Flashduty 按以下规则确定告警的 **Alert Key**，确保同一告警的触发、更新和恢复关联到同一条 Flashduty 告警：
+
+1. **主标识**：从请求体 `description` 中的 `(AlertID: <id>)` 提取 Akamai 生成的 `AlertID` 作为 Alert Key。修改告警描述正文、`priority`、`name`、`idempotency` 或 `portalLink` 中的起止时间均不会改变 Alert Key。
+2. **兜底标识**：仅当 `description` 中不含 `AlertID` 时，使用 `account.accountId` 与 `portalLink` 中的 `configSelector`、`hash` 计算确定性哈希作为 Alert Key。
+3. **缺失处理**：同时缺少 `AlertID` 与 `portalLink` `hash`、或缺少合法 `status` 的请求会被拒绝（返回 `400`），不会生成随机 Key。
+
+状态与生命周期映射如下（大小写不敏感）：
+
+| Akamai 请求字段 | 含义 | Flashduty 行为 |
+| :--- | :--- | :--- |
+| `type: "notification.test"` | 通道创建时的连通性校验 | 返回 `200 OK`，不产生告警 |
+| `status: "Triggered"`（兼容 `Active` / `Firing` / `Updated`） | 告警触发或持续更新 | 触发或更新对应告警 |
+| `status: "Cleared"`（兼容 `Resolved` / `Ok`） | 告警解除 | 自动恢复并关闭对应告警 |
+
+## 严重程度映射
+
+Flashduty 根据 Akamai 请求体中的 `priority` 字段（大小写不敏感）映射告警严重程度，并将原始值保留在 `akamai_priority` 标签中；恢复状态由 `status` 独立判定，不受 `priority` 影响：
+
+| Akamai `priority` | Flashduty 严重程度 |
+| :--- | :--- |
+| `P1`、`High`、`Critical` | Critical（严重） |
+| `P2`、`Medium` | Warning（警告） |
+| `P3`、`Low` | Info（提醒） |
+| 空值或其他未知值 | Warning（警告） |
+
+如需调整默认级别，可在 Flashduty 集成详情页的 **严重程度映射** 中按 `akamai_priority` 自定义规则，或在推送地址末尾追加 `&severity=Critical`（或 `Warning` / `Info`）。
+
+## 告警内容与标签
+
+- **标题**：取 `name` 字段；若为空则使用 `Akamai alert <alert_key>`。
+- **描述**：取去除尾部 `(AlertID: ...)` 后的 `description` 正文。
+- **事件时间**：使用 Flashduty 接收时的系统时间。
+
+| Flashduty 标签 | Akamai 来源字段 | 说明 |
+| :--- | :--- | :--- |
+| `alert_id` | `description` 中的 `AlertID` | Akamai 告警标识 |
+| `alert_name` | `name` | 告警规则名称 |
+| `check` | `name` | 检查项名称 |
+| `resource` | `account.accountName`（依次兜底 `config_id`、`account_id`） | 受影响对象 |
+| `account_id` | `account.accountId`（兜底 `portalLink` 的 `accountId`） | Akamai 账号 ID |
+| `account_name` | `account.accountName` | Akamai 账号名称 |
+| `config_id` | `portalLink` 的 `configSelector` | AppSec 安全配置 ID |
+| `contract_type_id` | `portalLink` 的 `contractTypeId` | 合同类型 ID |
+| `portal_link` | `portalLink` | Web Security Analytics 详情直达链接 |
+| `akamai_priority` | `priority` | Akamai 原始优先级 |
+
+## 常见问题
+
+**为什么保存通道时提示 `URL connection validation failed`？**
+
+请检查两点：
+1. 在 **Security Notification Settings** 中必须选择 **Webhooks**（而非 **PagerDuty**），并填写 Flashduty **Akamai** 集成生成的推送地址；
+2. 推送地址必须包含完整的 `?integration_key=...` 参数，不要把 `integration_key` 拆到 `Secret token` 字段中。
+
+**为什么保存通道成功，但 Flashduty 页面未将「收到第一个事件」标记为完成？**
+
+Akamai 保存通道时发送的 `notification.test` 仅用于验证连通性，Flashduty 会直接返回 `200 OK` 而不生成告警。请将通道绑定到一条 Web Security Analytics 告警规则，待真实告警触发后即可在 Flashduty 查看事件。
+
+有关 Akamai 侧配置详情，请参阅 Akamai 官方文档 [Security Notification Settings](https://techdocs.akamai.com/security-notification-settings/docs/welcome) 与 [Channel integration](https://techdocs.akamai.com/security-notification-settings/docs/channel-integration)。
