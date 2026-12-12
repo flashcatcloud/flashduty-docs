@@ -7,8 +7,12 @@ keywords: ["MCP", "Model Context Protocol", "AI", "Claude", "Cursor", "Flashduty
 
 Flashduty MCP Server is a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introduction) server that connects the Flashduty API to MCP-capable AI tools (such as Cursor and Claude Desktop). With it, you can let an LLM query, acknowledge, and close incidents, retrieve channels and members, and validate notification templates directly — embedding incident management and automation into your AI workflow.
 
+<Tip>
+  If your AI agent can run shell commands (such as Claude Code, Codex, or Cursor in agent mode), use the [Flashduty CLI](/en/developer/cli) instead: it covers every Open API operation as a command, ships its own `flashduty` agent skill, and puts no tool definitions in the model context. Use the MCP Server when the agent has no shell (such as claude.ai, ChatGPT, or Claude Desktop) or the client only supports MCP.
+</Tip>
+
 <Info>
-  Flashduty MCP Server provides a curated, task-oriented toolset; it does not mirror the full Flashduty Open API. For 1:1 coverage of every Open API operation, use the [Flashduty CLI](/en/developer/cli); agents with shell access can call the CLI directly.
+  By default only the `core` toolset is enabled: 23 task-oriented tools with simple arguments that take little context. Every Open API operation also has a tool, which you enable by domain, by product, or with `full`. See [Toolsets and tools](#toolsets-and-tools).
 </Info>
 
 ## Use cases
@@ -28,53 +32,53 @@ Flashduty MCP Server is a [Model Context Protocol (MCP)](https://modelcontextpro
   </Card>
 </CardGroup>
 
-## Deployment
+## Connection details
 
-Flashduty MCP Server offers three deployment modes; choose based on your MCP client's capabilities and your runtime environment.
+| Item | Value |
+| --- | --- |
+| URL | `https://mcp.flashcat.cloud/mcp` |
+| Transport | Streamable HTTP only (`POST /mcp`). The legacy standalone SSE transport (`GET /sse`) isn't supported, and `GET` requests return `405 Method Not Allowed`. A client that only speaks SSE needs an upgrade, or the local `stdio` server. |
+| Authentication | OAuth: give the client the URL with no credentials, then sign in to Flashduty and authorize in the browser. APP Key: the `Authorization: Bearer <APP Key>` header, or the `?app_key=<APP Key>` query parameter when the client can't set headers. Both call the Open API as you, with the same access. Create an APP Key under **Personal → APP Key**; see [Personal settings](/en/on-call/configuration/personal-settings#app-key). |
+| Toolsets | `core` by default. Append `?toolsets=core,oncall-schedules` to the URL to enable more; for the values, see [Toolsets and tools](#toolsets-and-tools). |
+| Read-only mode | Append `?read_only=true` to the URL to hide every write tool. |
+| Self-hosting | `flashduty-mcp-server stdio` for a local client, or `flashduty-mcp-server http`, which listens on `11310` at `http://<host>:11310/mcp`. See [Self-hosted deployment](#self-hosted-deployment). |
+| Private deployment | Run a self-hosted server with `--base-url` or `FLASHDUTY_BASE_URL` set to the deployment's API address (default `https://api.flashcat.cloud`). The official URL always calls Flashduty SaaS and doesn't accept an API address override in the URL. |
 
-Local deployments need a Flashduty APP Key: sign in to the Flashduty console, open **Personal → APP Key**, and create one. See [Personal settings](/en/on-call/configuration/personal-settings#app-key) for details.
+## Connect your client
+
+- **Clients with a connector UI** (claude.ai, ChatGPT, Claude Desktop): add a custom connector with the URL `https://mcp.flashcat.cloud/mcp` and no credentials, then sign in to Flashduty in the browser page it opens.
+- **Clients configured by a file** (Cursor, Claude Code, and other clients with an `mcpServers` config): add the entry below, reload the MCP servers, and sign in in the browser page the client opens. Claude Code also needs `"type": "http"` in the entry. If the client doesn't support MCP OAuth, add `"headers": {"Authorization": "Bearer <your_flashduty_app_key>"}` to use an APP Key instead.
+
+  ```json
+  {
+    "mcpServers": {
+      "flashduty": {
+        "url": "https://mcp.flashcat.cloud/mcp"
+      }
+    }
+  }
+  ```
+
+  If the client doesn't support the MCP Skills extension, run `npx skills add flashcatcloud/flashduty-mcp-server -y -g` to install the `flashduty-mcp` skill as files (needs Node.js). See [Skills](#skills).
+
+## Ask your agent to connect it
+
+Paste the following into an agent that can edit its host's MCP config. The agent never handles your APP Key: you sign in in your own browser.
+
+```text
+Set up the Flashduty MCP server for this host.
+1. Add an MCP server named "flashduty" to this host's MCP config: URL https://mcp.flashcat.cloud/mcp, transport Streamable HTTP, no headers or credentials (I will sign in with OAuth). It serves the "core" toolset; to add toolsets, append ?toolsets=core,<toolset> to the URL (names: https://docs.flashduty.com/en/developer/mcp-server#toolsets-and-tools).
+2. Unless this host supports the MCP Skills extension, install the skill: npx skills add flashcatcloud/flashduty-mcp-server -y -g
+3. Tell me how to reload MCP servers in this host. I will finish the Flashduty sign-in in my browser.
+Do not ask me for an APP key in this chat. If this host can't sign in with OAuth, tell me which file and field take the "Authorization: Bearer <APP key>" header, and I will add the key myself.
+```
+
+## Self-hosted deployment
+
+Run the MCP Server yourself for a private deployment, for a client without remote MCP support, or to pin a version. `stdio` mode needs an APP Key (the `FLASHDUTY_APP_KEY` environment variable or the `--app-key` flag). `http` mode reads the credential from each request, like the official URL.
 
 <Tabs>
-  <Tab title="Remote service (recommended)">
-    No local installation needed — connect directly to the official remote instance `https://mcp.flashcat.cloud/mcp`; this is the fastest way to get started. The remote service accepts two credential types, based on what your client supports:
-
-    - **OAuth sign-in**: when your client supports MCP OAuth (such as claude.ai, Claude Desktop, or ChatGPT connectors), add a custom connector with the URL `https://mcp.flashcat.cloud/mcp` and no credentials at all. The client discovers the Flashduty authorization server and opens a consent page in your browser. After you authorize, the client calls the Flashduty Open API as you, with the same access as an APP key.
-    - **APP Key**: when your client does not support OAuth, send your APP Key in the `Authorization: Bearer` request header instead.
-
-    OAuth sign-in needs nothing but the URL:
-
-    ```json
-    {
-      "mcpServers": {
-        "flashduty": {
-          "url": "https://mcp.flashcat.cloud/mcp"
-        }
-      }
-    }
-    ```
-
-    With an APP Key, add the following to your MCP configuration (Cursor shown as an example):
-
-    ```json
-    {
-      "mcpServers": {
-        "flashduty": {
-          "url": "https://mcp.flashcat.cloud/mcp",
-          "headers": {
-            "Authorization": "Bearer <your_flashduty_app_key>"
-          }
-        }
-      }
-    }
-    ```
-
-    <Note>
-      The remote service supports only Streamable HTTP transport (`POST /mcp`). Check your MCP client's documentation for the exact syntax and location of remote MCP service configuration.
-    </Note>
-  </Tab>
   <Tab title="Docker">
-    Run locally through Docker, authenticating with the `FLASHDUTY_APP_KEY` environment variable over stdio transport.
-
     ```json
     {
       "mcpServers": {
@@ -93,10 +97,8 @@ Local deployments need a Flashduty APP Key: sign in to the Flashduty console, op
     }
     ```
   </Tab>
-  <Tab title="Build from source">
-    Download a prebuilt release from [GitHub Releases](https://github.com/flashcatcloud/flashduty-mcp-server/releases), or build it yourself with `go build` in the `cmd/flashduty-mcp-server` directory. The APP Key can be supplied through an environment variable or a command-line flag.
-
-    **Via environment variable:**
+  <Tab title="Binary">
+    Download a prebuilt binary from [GitHub Releases](https://github.com/flashcatcloud/flashduty-mcp-server/releases), or build one with `go build ./cmd/flashduty-mcp-server` from the repository root, then point your client at it:
 
     ```json
     {
@@ -105,21 +107,8 @@ Local deployments need a Flashduty APP Key: sign in to the Flashduty console, op
           "command": "/path/to/flashduty-mcp-server",
           "args": ["stdio"],
           "env": {
-            "FLASHDUTY_APP_KEY": "your_app_key_here"
+            "FLASHDUTY_APP_KEY": "your_flashduty_app_key"
           }
-        }
-      }
-    }
-    ```
-
-    **Via command-line flag:**
-
-    ```json
-    {
-      "mcpServers": {
-        "flashduty": {
-          "command": "/path/to/flashduty-mcp-server",
-          "args": ["stdio", "--app-key", "your_app_key_here"]
         }
       }
     }
@@ -127,43 +116,18 @@ Local deployments need a Flashduty APP Key: sign in to the Flashduty console, op
   </Tab>
 </Tabs>
 
-## Authentication and transport
-
-| Item | Description |
-| --- | --- |
-| Auth (local) | Provide the Flashduty APP Key through the `FLASHDUTY_APP_KEY` environment variable or the `--app-key` command-line flag. |
-| Auth (remote, OAuth) | Clients that support MCP OAuth need no credential. Authorize Flashduty in the browser. OAuth applies to the remote service only; there is no environment variable or command-line flag for it. |
-| Auth (remote, APP Key) | Provide the APP Key through the request header `Authorization: Bearer <your_flashduty_app_key>`; a client that can only configure a URL, with no way to set headers, can send the `?app_key=<your_flashduty_app_key>` query parameter instead. |
-| Streamable HTTP | `flashduty-mcp-server http` (listens on `11310` by default; change it with `--port`), endpoint `POST /mcp`, self-hosted URL `http://<host>:11310/mcp`. The official remote instance is `https://mcp.flashcat.cloud/mcp`. |
-| stdio | `flashduty-mcp-server stdio`, for local clients such as Cursor and Claude Desktop. |
-
-<Warning>
-  The server does not support the legacy standalone SSE transport (a separate `GET /sse` endpoint) and returns `405 Method Not Allowed` for `GET` requests. Streamable HTTP already streams responses over `POST` per the MCP spec — use it directly; if your client only supports legacy SSE, upgrade the client or switch to stdio locally.
-</Warning>
-
-### OAuth authorization and discovery
-
-The remote service accepts both MCP OAuth access tokens and APP keys, and both grant the same access. Clients that support MCP OAuth discover the authorization service automatically and open the browser to authorize, so you configure nothing by hand. The remote service always calls its own configured Flashduty API address and does not accept an address override on the URL; only a self-hosted deployment can point it elsewhere, with the `FLASHDUTY_BASE_URL` environment variable or the `--base-url` command-line flag.
-
 ## Configuration
 
-Flashduty MCP Server supports toolset trimming, read-only mode, output format, and other settings to suit different scenarios. Local deployments are configured through environment variables or command-line flags; the remote service is configured dynamically by appending query parameters to the URL.
+When self-hosting, set each option with an environment variable or a command-line flag. When both are set, the flag wins.
 
-### Environment variables
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `FLASHDUTY_APP_KEY` | - | Flashduty APP Key; required for stdio and Docker deployments. The `http` transport reads the credential from each request and does not use this variable. |
-| `FLASHDUTY_TOOLSETS` | all toolsets | Comma-separated list of enabled toolsets (for example, `incidents,users,channels`); use `all` to enable everything. |
-| `FLASHDUTY_READ_ONLY` | `false` | Enable read-only mode (`1` or `true`), keeping only query tools and forbidding any write operations. |
-| `FLASHDUTY_OUTPUT_FORMAT` | `json` | Tool result output format, either `json` or `toon`. |
-| `FLASHDUTY_BASE_URL` | `https://api.flashcat.cloud` | Base URL of the Flashduty API. |
-
-<Tip>
-  Enable only the toolsets you need — it helps the LLM choose tools more accurately and reduces context size. Read-only mode improves safety in read-only scenarios such as data analysis and on-call inspection.
-</Tip>
-
-**Docker example:**
+| Environment variable | Flag | Default | Description |
+| --- | --- | --- | --- |
+| `FLASHDUTY_APP_KEY` | `--app-key` | - | Flashduty APP Key. Required for `stdio`; `http` mode reads the credential from each request and ignores it. |
+| `FLASHDUTY_TOOLSETS` | `--toolsets` | stdio: `core`; `http`: every toolset | Comma-separated toolsets; for the values, see [Toolsets and tools](#toolsets-and-tools). In `stdio` mode, the toolsets to enable; in `http` mode, the toolsets a connection can select with `?toolsets=`. |
+| `FLASHDUTY_READ_ONLY` | `--read-only` | `false` | Read-only mode (`1` or `true`), which hides every write tool. In `http` mode, a connection can't turn it off with `?read_only=false`. |
+| `FLASHDUTY_OUTPUT_FORMAT` | `--output-format` | `json` | Tool result format: `json` or `toon`. |
+| `FLASHDUTY_BASE_URL` | `--base-url` | `https://api.flashcat.cloud` | Flashduty API address. |
+| - | `--port` | `11310` | Listen port in `http` mode. |
 
 ```bash
 docker run -i --rm \
@@ -173,54 +137,58 @@ docker run -i --rm \
   registry.flashcat.cloud/public/flashduty-mcp-server
 ```
 
-### Command-line flags
-
-When building from source and running the binary directly, you can use the following flags (which take precedence over the env vars of the same name):
-
-```bash
-./flashduty-mcp-server stdio \
-  --app-key your_app_key_here \
-  --toolsets incidents,users,channels \
-  --read-only \
-  --output-format toon
-```
-
-- `--app-key`: Flashduty APP Key (equivalent to `FLASHDUTY_APP_KEY`).
-- `--toolsets`: comma-separated list of enabled toolsets.
-- `--read-only`: enable read-only mode.
-- `--output-format`: tool result output format (`json` or `toon`).
-- `--base-url`: base URL of the Flashduty API.
-- `--port`: listening port of the `http` subcommand, default `11310`; it applies to `http` only.
-
-### Remote service configuration
-
-When using the official remote instance, append query parameters to the URL to configure toolsets and read-only mode dynamically:
-
-```json
-{
-  "mcpServers": {
-    "flashduty": {
-      "url": "https://mcp.flashcat.cloud/mcp?toolsets=incidents,users&read_only=true",
-      "headers": {
-        "Authorization": "Bearer <your_flashduty_app_key>"
-      }
-    }
-  }
-}
-```
-
-| Query parameter | Description |
-| --- | --- |
-| `toolsets` | Comma-separated list of enabled toolsets (for example, `incidents,users,channels`). |
-| `read_only` | Set to `true` to enable read-only mode. |
-
-### Output format (TOON)
+<Tip>
+  Enable only the toolsets you need: the LLM picks tools more accurately and the context stays smaller. Turn on read-only mode when you only read data, such as for analysis or on-call checks.
+</Tip>
 
 The server supports outputting tool results in [TOON (Token-Oriented Object Notation)](https://github.com/toon-format/toon) format. For arrays of objects with uniform fields, such as member or incident lists, TOON uses fewer tokens than JSON. Modern LLMs parse it directly. Set `FLASHDUTY_OUTPUT_FORMAT=toon` (or `--output-format toon`) to enable it.
 
 ## Toolsets and tools
 
-The server provides **8 toolsets and 23 tools** in total, all enabled by default. The table below summarizes each toolset:
+A connection selects toolsets with `?toolsets=` (remote service) or with `--toolsets` or `FLASHDUTY_TOOLSETS` (local deployment). Separate several values with commas, for example `core,oncall-schedules`. Without a selection, `core` is enabled. Tools that aren't enabled don't appear in the tool list, and a call to one is handled as a call to a tool that doesn't exist.
+
+| Value | Tools enabled |
+| --- | --- |
+| `core` (default) | 23 task-oriented tools: the eight toolsets `incidents`, `status_page`, `templates`, `users`, `channels`, `alerts`, `changes`, and `fields`. See [core tools](#core-tools) below |
+| One of the eight toolset names, such as `incidents` | A single toolset of `core` |
+| `oncall`, `monitors`, `rum`, `ai-sre`, `platform` | Every Open API operation of that product: 216, 46, 81, 56, and 28 tools |
+| A domain name, such as `oncall-incidents` | The Open API operations of one domain. See [Domain toolsets](#domain-toolsets) |
+| `all` | The same 23 tools as `core` |
+| `full` | Every tool, 450 in total |
+
+`all` means the same as in previous versions: it selects the eight original toolsets, and its tool list is identical to `core`. To get every tool, use `full`.
+
+<Warning>
+  With `full`, the tool list is about 1.5 MB, and the tool count exceeds the 128-tool limit some clients enforce. Use `full` only in clients that load tools on demand (for example, Claude Code tool search); in your own programs and other clients, enable one to three domains.
+</Warning>
+
+### Domain toolsets
+
+A domain toolset has one tool for each Open API operation, and each domain matches one group in the [API catalog](/en/openapi/api-catalog). A domain name joins the product name and the group name:
+
+| Product | Domain toolsets |
+| --- | --- |
+| On-call | `oncall-alert-enrichment`, `oncall-alerts`, `oncall-analytics`, `oncall-calendars`, `oncall-changes`, `oncall-channels`, `oncall-dedicated-integrations`, `oncall-im-integrations`, `oncall-incidents`, `oncall-integrations`, `oncall-licenses`, `oncall-notification-templates`, `oncall-schedules`, `oncall-status-pages` |
+| Monitors | `monitors-alert-rules`, `monitors-dashboards`, `monitors-data-sources`, `monitors-diagnostics`, `monitors-rule-folders` |
+| RUM | `rum-applications`, `rum-behavior-events`, `rum-dashboards`, `rum-data-query`, `rum-error-ingestion-rules`, `rum-facets`, `rum-funnels`, `rum-heatmaps`, `rum-issue-preset-severity-rules`, `rum-issues`, `rum-resources`, `rum-session-replay`, `rum-sourcemaps`, `rum-user-lookup` |
+| AI SRE | `ai-sre-a2a-agents`, `ai-sre-artifacts`, `ai-sre-automations`, `ai-sre-knowledge`, `ai-sre-mcp-servers`, `ai-sre-runners`, `ai-sre-sessions`, `ai-sre-skills` |
+| Platform | `platform-account`, `platform-audit-logs`, `platform-members`, `platform-roles-permissions`, `platform-teams` |
+
+For the tools in each toolset, see [docs/tools.md](https://github.com/flashcatcloud/flashduty-mcp-server/blob/main/docs/tools.md) in the GitHub repository.
+
+### Domain tool arguments and results
+
+- **Name**: taken from the operation's path, and matching a [Flashduty CLI](/en/developer/cli) command. For example, `/incident/alert/list` is the tool `incident_alert-list` and the command `flashduty incident alert-list`.
+- **Arguments**: the same as the operation's request parameters. For the fields, see the operation's page in the API reference.
+- **Time window**: pass the operation's start and end time as `since` / `until`. They accept relative durations (`24h`, `7d`), RFC3339, a date (`2026-04-01`), a date and time, and Unix seconds or milliseconds. When the operation requires a time window, `until` defaults to now and `since` to 24 hours before `until`; other operations use their own default when you omit both. The result's `window` field states the range queried.
+- **List results**: carry a `completeness` field that states how many items this page has, the total, and the argument to pass for the next page.
+- **Result size**: a result is capped at 100 KB. A list over the cap keeps as many leading items as fit, and its `completeness` states how many were cut. Any other result is cut off and ends with the arguments that make it smaller.
+- **`monit_datasource-tools-invoke` query results**: this tool in `monitors-data-sources` returns a plain-text digest of about 8 KB by default rather than the complete JSON: time series get each series' minimum and maximum with their times, the average, the first and last values, and a 12-segment shape (every point when there are 12 or fewer); instant samples are sorted by value and followed by the minimum, median and maximum of all values; tables print rows; logs get the entry count, the constant fields, the value distributions of short low-cardinality fields, and each entry's varying fields. For the complete JSON, pass `raw: true`; the data sits under `data.result` (`samples[]`, `frames[].fields[]`, `entries[]`). It still obeys the 100 KB cap and is cut when larger, so narrow the query window or the row count first. Diagnostic tools are never digested and always return JSON. The digest matches the CLI's `monit-query`; see [CLI](/en/developer/cli).
+- **Operations without a tool**: the 12 operations that upload or download files (multipart, CSV, NDJSON, archives) have no tool. Use the CLI or call the API directly.
+
+### core tools
+
+`core` holds eight toolsets with 23 tools:
 
 | Toolset | Tools | Description |
 | --- | --- | --- |
@@ -236,21 +204,6 @@ The server provides **8 toolsets and 23 tools** in total, all enabled by default
 <Note>
   Toolset names (`incidents`, `status_page`) are internal program identifiers; keep them in English when configuring.
 </Note>
-
-### Pagination parameters
-
-List-style query tools use one shared pagination contract: `limit` is the number of items per page, default `20`, max `100`; `page` is a 1-based page number, default `1`. When more results remain, the response includes `truncated: true` and a `hint` that names the next page to request, such as `page:2`.
-
-The following tools support `limit` / `page`:
-
-| Tool | Pagination behavior |
-|---|---|
-| `query_incidents` | Normal list queries use `limit` / `page`; direct lookup with `incident_ids` ignores other filters and does not page |
-| `query_incident_alerts` | `page` applies to every requested incident's alert list; when one incident still has more alerts, that incident entry carries `truncated` and `hint` |
-| `query_channels` | Name search and `channel_ids` filtering both support `limit` / `page` |
-| `query_members` | Name or email search supports pagination; direct lookup with `person_ids` returns the requested members and does not page |
-| `query_teams` | Name search supports pagination; direct lookup with `team_ids` returns the requested teams and does not page |
-| `query_changes` | Normal filtered queries support pagination; with `change_ids`, the tool filters within the current page, reports the matched count, and does not add a pagination hint |
 
 The tools in each toolset are as follows:
 
@@ -341,6 +294,38 @@ The tools in each toolset are as follows:
   </Accordion>
 </AccordionGroup>
 
+### Pagination parameters for core tools
+
+List-style query tools use one shared pagination contract: `limit` is the number of items per page, default `20`, max `100`; `page` is a 1-based page number, default `1`. When more results remain, the response includes `truncated: true` and a `hint` that names the next page to request, such as `page:2`.
+
+The following tools support `limit` / `page`:
+
+| Tool | Pagination behavior |
+|---|---|
+| `query_incidents` | Normal list queries use `limit` / `page`; direct lookup with `incident_ids` ignores other filters and does not page |
+| `query_incident_alerts` | `page` applies to every requested incident's alert list; when one incident still has more alerts, that incident entry carries `truncated` and `hint` |
+| `query_channels` | Name search and `channel_ids` filtering both support `limit` / `page` |
+| `query_members` | Name or email search supports pagination; direct lookup with `person_ids` returns the requested members and does not page |
+| `query_teams` | Name search supports pagination; direct lookup with `team_ids` returns the requested teams and does not page |
+| `query_changes` | Normal filtered queries support pagination; with `change_ids`, the tool filters within the current page, reports the matched count, and does not add a pagination hint |
+
+## Skills
+
+Flashduty MCP Server ships one Agent Skill, `flashduty-mcp`, which states which of this server's tools to call for common tasks, which arguments matter, and which toolsets to enable. Its `SKILL.md` covers how to enable toolsets, how results report completeness and the size cap, how to write time windows, and which tools need confirmation before a call. It sends each kind of task to one reference card under `reference/`:
+
+| Reference card | For |
+| --- | --- |
+| `reference/incident.md` | Find an incident and read its timeline, alerts, the changes before it, and similar past incidents |
+| `reference/schedule.md` | Who is on call and who an incident pages: escalation rules and schedule shifts |
+| `reference/noise.md` | Alert and incident volume of a channel, the alerts and resources that fire most, and the noise reduction already set up |
+| `reference/status-page.md` | Post and update a status page incident |
+| `reference/postmortem.md` | Collect the facts for a post-mortem |
+| `reference/toolsets.md`, `reference/toolsets/<toolset>.md` | Every toolset and its tools |
+
+The skill is named `flashduty-mcp`, so you can install it next to the `flashduty` skill of the [Flashduty CLI](/en/developer/cli#agent-skills). The server implements the MCP Skills extension (`io.modelcontextprotocol/skills`): clients that support it receive the skill when they connect, with no setup. The skill doesn't depend on the enabled toolsets or read-only mode, and both the remote service and local deployments serve it. Other clients install it as files as described in [Connect your client](#connect-your-client), or copy the repository's `skills/flashduty-mcp` directory into `.claude/skills/` (Claude Code) or `.agents/skills/` (Cursor, Codex, Gemini CLI, Copilot). The skill calls this server's tools, so you still need to connect the MCP Server.
+
+The server also offers the skill's files as MCP resources, at URIs such as `skill://flashduty-mcp/SKILL.md`: 53 files, about 106 KB in total. The resources are read-only and don't depend on the enabled toolsets or read-only mode. Clients that load every resource when they connect read these files.
+
 ## Related resources
 
 <CardGroup cols={2}>
@@ -348,7 +333,7 @@ The tools in each toolset are as follows:
     The Go SDK that MCP Server depends on, covering the entire Flashduty Open API.
   </Card>
   <Card title="Flashduty CLI" icon="terminal" href="/en/developer/cli">
-    Command-line tool covering the Flashduty Open API, useful when an agent needs complete API coverage.
+    Command-line tool covering the Flashduty Open API, for scripts and agents with shell access.
   </Card>
   <Card title="GitHub repository" icon="rocket" href="https://github.com/flashcatcloud/flashduty-mcp-server">
     Browse the source, releases, and issue tracker.
