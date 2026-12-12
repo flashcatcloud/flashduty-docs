@@ -592,10 +592,11 @@ Every other field is optional:
 - `Steering`: marks this message as sent while a turn was already running. With `true`, that running turn takes the message in at its next step and answers it, so the answer comes from that turn's event stream rather than only from this message's own invocation; with no turn running the field is ignored and the message is queued as usual.
 - `EnvironmentKind`: the execution environment, `cloud` or `byoc`; `EnvironmentID` picks a specific environment of that kind.
 - `TeamID`: binds a new session to a team, 0 for account scope.
+- `Mode`: the type of a new session, `classic` (the default) or `mate`. `mate` opens the session as a Mate: it answers what it can read and runs investigations as tasks, each a session of its own (see Session detail below). The type is fixed at creation, so with `SessionID` it must match the mode the session was opened with.
 
 `WriteMessage` returns as soon as the server has durably queued the turn (HTTP 202), and the response holds only `SessionID`, `InvocationID`, `RootInvocationID`, and the granted `DeliveryMode`. The turn runs asynchronously, so **replies are not in that response**; read them from the session event stream (see Session event stream below).
 
-An attachment must belong to an existing session. To upload before the first message, create an empty session first with `WriteCreate` (`POST /safari/session/create`): `AppName` is required, `EntryKind` is `web`, `im`, `api`, or `automation`, and `TeamID` is immutable once the session exists.
+An attachment must belong to an existing session. To upload before the first message, create an empty session first with `WriteCreate` (`POST /safari/session/create`): `AppName` is required, `EntryKind` is `web`, `im`, `api`, or `automation`, and `TeamID` is immutable once the session exists. `WriteCreate` also takes `Mode`, which works as it does on `WriteMessage`.
 
 `UploadAttachment` (`POST /safari/attachment/upload`) stores a file under a session. `SessionID`, `File`, and `Filename` on `SessionAttachmentUploadRequest` are all required, and one file can be at most 50 MB. `FilePart()` on the returned `SessionAttachment` turns it into a `SessionMessagePart` for the next message's `Parts`:
 
@@ -623,6 +624,27 @@ _, _, err = client.Sessions.WriteMessage(ctx, &flashduty.SessionMessageRequest{
 ```
 
 When `Parts` is set, the server ignores `Query`, so put the text in a `text` part.
+
+### Session detail (ReadInfo)
+
+`client.Sessions.ReadInfo` (`POST /safari/session/get`) returns one session plus its newest page of events. `Mode` at the top of the response is `mate` for a Mate session and empty for a classic one; `Workers` lists the investigation tasks that Mate dispatched, most recently updated first, at most 32. Each task is a session of its own: call `ReadInfo` again with its `SessionID` to read its detail, or `Subscribe` to follow its output. `Workers` is returned for Mate sessions only and lists investigation tasks alone — action tasks are not included.
+
+A `SessionWorker` has four fields: `SessionID`, `Title` (the title the Mate gave the task), `Status` (`running`, `idle`, `following`, `completed`, `stopped`, or `failed`), and `UpdatedAt` (last update as Unix milliseconds).
+
+```go
+info, _, err := client.Sessions.ReadInfo(ctx, &flashduty.SessionGetRequest{SessionID: sessionID, Limit: 1})
+if err != nil {
+	return err
+}
+for _, w := range info.Workers {
+	// Each task is a session of its own: read it again or subscribe to it by its SessionID.
+	task, _, err := client.Sessions.ReadInfo(ctx, &flashduty.SessionGetRequest{SessionID: w.SessionID})
+	if err != nil {
+		return err
+	}
+	fmt.Println(w.Title, w.Status, len(task.Events))
+}
+```
 
 ### Session event stream (Subscribe, SSE)
 

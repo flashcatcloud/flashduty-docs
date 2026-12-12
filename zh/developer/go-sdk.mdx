@@ -591,10 +591,11 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 - `Steering`：把这条消息标记为「回合仍在运行时发出」。为 `true` 时，正在运行的那个回合会在下一个步骤把这条消息并入并由它作答，答复因此来自该回合的事件流，而不只是这条消息自己的调用；会话没有回合在运行时该字段被忽略，消息照常排队。
 - `EnvironmentKind`：执行环境，取 `cloud` 或 `byoc`；`EnvironmentID` 在该类型下指定具体环境。
 - `TeamID`：把新建会话绑定到某个团队，0 表示账户作用域。
+- `Mode`：新会话的类型，`classic`（默认）或 `mate`。`mate` 把会话开成 Mate：对能读到的内容直接作答，需要排查的事派成任务，每个任务是一个独立会话（见下文「会话详情」）。类型创建后固定，带 `SessionID` 时须与创建时一致。
 
 `WriteMessage` 在服务端把该轮次持久入队后立即返回（HTTP 202），响应只有 `SessionID`、`InvocationID`、`RootInvocationID` 与实际授予的 `DeliveryMode`。轮次异步执行，**回复不在这个响应里**，要从会话事件流读取（见下文「会话事件流」）。
 
-附件必须挂在已存在的会话下。要在第一条消息之前上传附件，先用 `WriteCreate`（`POST /safari/session/create`）建一个空会话：`AppName` 必填，`EntryKind` 取 `web`、`im`、`api` 或 `automation`，`TeamID` 创建后不可修改。
+附件必须挂在已存在的会话下。要在第一条消息之前上传附件，先用 `WriteCreate`（`POST /safari/session/create`）建一个空会话：`AppName` 必填，`EntryKind` 取 `web`、`im`、`api` 或 `automation`，`TeamID` 创建后不可修改。`WriteCreate` 也接受 `Mode`，含义与 `WriteMessage` 相同。
 
 `UploadAttachment`（`POST /safari/attachment/upload`）把文件存到某个会话下。`SessionAttachmentUploadRequest` 的 `SessionID`、`File`、`Filename` 都必填，单个文件最大 50 MB。返回的 `SessionAttachment` 用 `FilePart()` 转成 `SessionMessagePart`，直接放进下一条消息的 `Parts`：
 
@@ -622,6 +623,27 @@ _, _, err = client.Sessions.WriteMessage(ctx, &flashduty.SessionMessageRequest{
 ```
 
 设置了 `Parts` 时服务端忽略 `Query`，文字要放进 `text` 类型的 Part。
+
+### 会话详情（ReadInfo）
+
+`client.Sessions.ReadInfo`（`POST /safari/session/get`）返回一个会话与它最近的一页事件。响应顶层的 `Mode` 在 Mate 会话上为 `mate`，普通会话为空；`Workers` 列出这个 Mate 派出的排查任务，最近更新的在前，最多 32 个。每个任务都是一个独立会话：用它的 `SessionID` 再调 `ReadInfo` 读详情，或调 `Subscribe` 跟它的输出。`Workers` 只在 Mate 会话上返回，并且只列排查任务，动作类任务不在其中。
+
+`SessionWorker` 有四个字段：`SessionID`、`Title`（Mate 给任务起的标题）、`Status`（`running`、`idle`、`following`、`completed`、`stopped` 或 `failed`）、`UpdatedAt`（最后更新时间的 Unix 毫秒）。
+
+```go
+info, _, err := client.Sessions.ReadInfo(ctx, &flashduty.SessionGetRequest{SessionID: sessionID, Limit: 1})
+if err != nil {
+	return err
+}
+for _, w := range info.Workers {
+	// 每个任务是一个独立会话，用它的 SessionID 再读一次或订阅它的事件流。
+	task, _, err := client.Sessions.ReadInfo(ctx, &flashduty.SessionGetRequest{SessionID: w.SessionID})
+	if err != nil {
+		return err
+	}
+	fmt.Println(w.Title, w.Status, len(task.Events))
+}
+```
 
 ### 会话事件流（Subscribe / SSE）
 
