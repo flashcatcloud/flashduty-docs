@@ -94,7 +94,7 @@ func main() {
 
 ## 创建客户端
 
-`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。
+`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。文件上传对这个超时的用法不同：它是「多久没有进展」的上限，不是整次上传的总时长（见下方 `WithTimeout`）。
 
 ```go
 client, err := flashduty.NewClient("YOUR_APP_KEY",
@@ -112,7 +112,7 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 | Option | 说明 |
 |--------|------|
 | `WithBaseURL(raw string)` | 覆盖 API 基础地址（默认 `https://api.flashcat.cloud`）。私有化部署用它指向自有网关；地址可带路径前缀（如 `https://gateway.example.com/api`，请求会打到 `/api/<endpoint>`，结尾带不带 `/` 均可）；非法 URL 会在 `NewClient` 阶段报错 |
-| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时 |
+| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时（默认 30 秒）。文件上传（`Sessions.UploadAttachment`、`Skills.WriteUpload`、`AlertEnrichment.MappingDataWriteUpload`）把它当作**无进展上限**：连续 `d` 没有读到数据，或正文发完后 `d` 内等不到响应，才判定失败；上传总时长不受限。传 `0` 表示不设上限 |
 | `WithUserAgent(ua string)` | 设置每个请求携带的 `User-Agent` 头 |
 | `WithHTTPClient(hc *http.Client)` | 替换底层 `*http.Client`；传入 `nil` 时忽略 |
 | `WithTransport(rt http.RoundTripper)` | 设置自定义 `http.RoundTripper`，是接入重试、缓存、链路追踪、限流等中间件的惯用切入点；传入 `nil` 时忽略 |
@@ -539,6 +539,10 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 附件必须挂在已存在的会话下。要在第一条消息之前上传附件，先用 `WriteCreate`（`POST /safari/session/create`）建一个空会话：`AppName` 必填，`EntryKind` 取 `web`、`im`、`api` 或 `automation`，`TeamID` 创建后不可修改。
 
 `UploadAttachment`（`POST /safari/attachment/upload`）把文件存到某个会话下。`SessionAttachmentUploadRequest` 的 `SessionID`、`File`、`Filename` 都必填，单个文件最大 50 MB。返回的 `SessionAttachment` 用 `FilePart()` 转成 `SessionMessagePart`，直接放进下一条消息的 `Parts`：
+
+<Note>
+50 MB 的附件不受 30 秒总时长限制：上传把 `WithTimeout` 当作无进展上限，慢速上行的大文件只要还在持续发送就不会被切断。真正卡住时返回 `flashduty: upload to <url> made no progress for 30s: context deadline exceeded`，用 `errors.Is(err, context.DeadlineExceeded)` 即可判定。需要硬性总时长上限时，改为给 `ctx` 设 `context.WithTimeout`，它照常生效。
+</Note>
 
 ```go
 att, _, err := client.Sessions.UploadAttachment(ctx, &flashduty.SessionAttachmentUploadRequest{

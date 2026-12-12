@@ -370,6 +370,8 @@ flashduty channel list [flags]   # 列出协作空间
 
 `--name` 在服务端对协作空间名称和描述做不区分大小写的子串匹配；精确匹配名称用 `--channel-name`。其他过滤：`--channel-ids`、`--team-ids`、`--is-my-managed`、`--is-my-starred`、`--is-my-team`、`--is-brief`（只返回 ID、名称、描述和状态，不分页）、`--orderby`、`--asc`、`--limit`、`--page`。
 
+`json`/`toon` 模式输出接口返回的完整协作空间记录；只想看其中几个字段时用 `--fields` 投影（如 `--fields channel_id,channel_name,team_name`），字段名写错会直接报错并列可用名，详见下文「结构化输出的字段投影」。
+
 ### channel escalate-rule-list — 分派策略查询
 
 分派策略查询属于 `channel` 命令组，通过位置参数传入协作空间 ID：
@@ -956,6 +958,34 @@ flashduty insight incident-export [flags]    # 导出筛选后的故障列表为
 
 `insight incident-export`：按当前筛选条件输出一行 CSV（重定向到文件；`--start-time`/`--end-time` 为 Unix 秒）。导出端点单次返回且服务端会静默截断行数，因此命令写完后会核对 CSV 数据行数与同筛选条件 `incident-list` 的总数：不足时 CSV 仍会写出（stderr 打印 `rows=N`），并以非零退出码提示实际写出 vs 总数——请收窄时间窗口后重试。
 
+### audit — 审计日志
+
+`audit` 命令族查账户的操作审计日志：谁在什么时间做了什么，哪些是写操作与高危操作。
+
+```bash
+flashduty audit search [flags]      # 在时间窗口内检索审计日志
+flashduty audit operation-list      # 列出可审计的操作类型，作为 --operation 的取值来源
+```
+
+`search` 的行按时间倒序（最新在前），表格输出为 `TIME`、`PERSON`、`OPERATION`、`DETAIL`（没有详情时 `DETAIL` 为 `-`）：
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `--since` / `--until` | 时间窗口（人性化格式），跨度最多 90 天 | `7d` / `now` |
+| `--person` | 按成员 ID 过滤 | 不过滤 |
+| `--operation` | 按操作名精确过滤，逗号分隔可传多个；**前缀不匹配**（传 `monitRule` 查不到 `monitRule:write:update`）。取值来自 `audit operation-list` 返回的 `name` | 不过滤 |
+| `--is-write` | 只看写操作；`--is-write=false` 只看读操作 | 读、写都返回 |
+| `--is-dangerous` | 只看高危操作 | 不过滤 |
+| `--request-id` | 定位单次请求 | 不过滤 |
+| `--limit` | 每页行数，上限 99 | `20` |
+| `--page` | 第几页 | `1` |
+
+**保留期决定能查到什么。** 账户只保留套餐内的审计日志：Free 没有审计日志，Standard 10 天，Professional 30 天，私有化部署按 license 设定。超出保留期的行永远不会返回。服务端会把窗口起点上抬到最老保留日的 00:00（服务端时区），窗口终点早于这个界限的查询返回 0 行。
+
+所以保留期内的 0 行就是最终答案：不要挪窗口，也不要往更早的时间再查一次去找「更多数据」。在 SaaS 上一条 `--since 31d` 已经覆盖账户现存的全部审计日志。
+
+`--page N` 跟随服务端游标从第 1 页逐页请求，第 N 页就是 N 次请求，不是本地切片；需要总数时直接读响应里的 `total`，不要靠翻页数行。
+
 ### 全量命令覆盖
 
 除上述精选命令外，CLI 通过 spec 驱动的代码生成覆盖**全部** Flashduty Open API，按资源组织为顶层命令组，可用 `flashduty <命令组> --help` 查看。其中 `session export`、`safari send`、`safari watch`、`enrichment mapping-data-upload`、`safari skill-upload` 和 `monit prometheus-api-v1-label-{label_name}-values`（见下文「查询 Prometheus 标签值」）为手工实现。除 On-call 域（incident、oncall、change、channel、field、status-page、template 等）外，还覆盖了：
@@ -1182,7 +1212,7 @@ TOON 不能直接用 `jq` 解析；需要管道给 `jq` 时请改用 `--json`。
 
 ### 时间窗口提示
 
-查询时间范围的命令会把本次实际发送的窗口按本地时区写到 stderr，例如 `note: window 2026-10-08T14:00:00+08:00..2026-10-09T14:00:00+08:00 (1d, ended now)`。括号里是窗口跨度与结束时间相对当前的位置（`ended 3m ago` / `ends in 2h`）；若窗口来自某个默认值而非您显式传入的 `--since`/`--until`，还会说明是哪个默认值（如 `--progress` 只含开放状态、`--active`）。
+查询时间范围的命令会把本次实际发送的窗口按本地时区写到 stderr，例如 `note: window 2026-10-08T14:00:00+08:00..2026-10-09T14:00:00+08:00 (1d, ended now)`。括号里是窗口跨度与结束时间相对当前的位置（`ended 3m ago` / `ends in 2h`）；若窗口来自某个默认值而非您显式传入的 `--since`/`--until`，还会说明是哪个默认值（如 `--progress` 只含开放状态、`--active`）。括号里也可能带上窗口本身的能力上限，而不只是默认值来源：`audit search` 会附上账户的审计保留期（形如 `; audit retention: 10d Standard, …; 0 rows inside retention is final`）。出现这类说明时，窗口内 0 行就是最终结果，不要挪窗口重查（见上文「audit — 审计日志」）。
 
 覆盖范围包括 `incident list`、`alert list`、`alert-event list`、`change list`、`audit search`、`insight`、`oncall`、`monit-query`（工具参数带执行窗口时），以及所有解析出 `--start-time`/`--end-time` 的生成命令（只给出一侧、另一侧交给 `--data` 或服务端默认的命令不输出该提示，因为窗口没有被完整确定）。只有一个时间点的查询写成 `note: instant <时刻> (…)`。
 
@@ -1196,7 +1226,7 @@ TOON 不能直接用 `jq` 解析；需要管道给 `jq` 时请改用 `--json`。
 
 ### 结构化输出的字段投影
 
-`--fields` 是全局参数：任意命令在 `json` 或 `toon` 输出时都能用它，逗号分隔要保留的顶层字段，作用于列表的每一行或单个记录。投影在返回结果上执行：列表信封（行数组为 `items`、`docs` 或 `list`，同级只有标量分页字段）只收窄其中的行数组，分页字段原样保留；某个字段在整个响应里都不存在时不会被写入输出，精选命令会直接报错并列出具名可用的字段，其它命令会在 stderr 提示该字段未匹配到任何键、并列出实际存在的键；输出既不是对象也不是对象列表时，命令报错并要求去掉 `--fields`。表格输出忽略 `--fields`，使用全局参数时 stderr 会提示它未生效。个别命令的 `--fields` 是请求体的字段选择器（如 `monit rule-update-fields`），不作用于输出。
+`--fields` 是全局参数：任意命令在 `json` 或 `toon` 输出时都能用它，逗号分隔要保留的顶层字段，作用于列表的每一行或单个记录。投影在返回结果上执行：列表信封（行数组为 `items`、`docs` 或 `list`，同级只有标量分页字段）只收窄其中的行数组，分页字段原样保留；某个字段在整个响应里都不存在时不会被写入输出——自带 `--fields` 的精选命令与查询命令（`incident list`、`alert list`、`alert-event list`、`insight incidents`、`channel list`、`channel escalate-rule-list` 等，见下表）会直接报错并列出具名可用的字段，其它命令会在 stderr 提示该字段未匹配到任何键、并列出实际存在的键；输出既不是对象也不是对象列表时，命令报错并要求去掉 `--fields`。表格输出忽略 `--fields`，使用全局参数时 stderr 会提示它未生效。个别命令的 `--fields` 是请求体的字段选择器（如 `monit rule-update-fields`），不作用于输出。
 
 省略 `--fields` 时，所有命令——包括下表这些精选命令——都输出接口返回的完整记录，不再有默认紧凑投影。精选命令各自定义了自己的 `--fields`（含义与全局一致）；其它命令——包括全部生成命令——的 `--fields` 作用在接口返回的原始字段上。
 
@@ -1206,6 +1236,7 @@ TOON 不能直接用 `jq` 解析；需要管道给 `jq` 时请改用 `--json`。
 | `flashduty incident similar <id>` | `incident_id`、`num`、`title`、`incident_severity`、`progress`、`start_time`、`close_time`、`ack_time`、`alert_cnt`、`root_cause`、`score`、`detail_url` |
 | `flashduty incident detail <id>` | 不指定 `--fields` 时返回完整详情；指定后只返回所选字段 |
 | `flashduty alert-event list` | `event_id`、`alert_id`、`event_severity`、`event_status`、`event_time`、`title` |
+| `flashduty channel list` | `channel_id`、`channel_name`、`team_id`、`team_name`、`creator_id`、`creator_name`、`description`、`status`、`is_private`、`is_starred`、`created_at`、`updated_at`、`last_incident_at`、`account_id`、`deleted_at`、`external_report_token`、`managing_team_ids`、`active_incident_highest_severity`、`auto_resolve_mode`、`auto_resolve_timeout`、`disable_auto_close`、`disable_outlier_detection`、`is_external_report_enabled`、`event_group`、`flapping`、`group`、`progress_to_incident_cnts`（整份记录就是 SDK 的 `ChannelItem`，未知字段名以报错信息列出的为准） |
 | `flashduty channel escalate-rule-list <channel-id>` | `rule_id`、`rule_name`、`status`、`priority`、`filters` |
 | `flashduty insight incidents` | `incident_id`、`title`、`severity`、`channel_name`、`seconds_to_ack`、`seconds_to_close`、`notifications` |
 
