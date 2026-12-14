@@ -64,6 +64,7 @@ export const docMap = {
   Harbor: `${alertBase}/harbor.mdx`,
   LabelMappingAPI: `${alertBase}/label-mapping-api.mdx`,
   VolcEngineRTC: `${alertBase}/volcengine-rtc.mdx`,
+  VolcEngineAPMPlus: `${alertBase}/volcengine-apmplus.mdx`,
   UcloudCloudWatch: `${alertBase}/ucloud-cloudwatch.mdx`,
   Nagios: `${alertBase}/nagios.mdx`,
   JDCloudMonitor: `${alertBase}/jdcloud.mdx`,
