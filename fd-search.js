@@ -121,10 +121,14 @@ html.dark .fds-panel mark{color:#a78bfa}
     root.addEventListener('wheel', keep, { passive: false });
     root.addEventListener('touchmove', keep, { passive: false });
     root.querySelector('.fds-close').addEventListener('click', close);
-    input.addEventListener('input', () => {
+    const schedule = () => {
       clearTimeout(timer);
       timer = setTimeout(search, 120);
-    });
+    };
+    // While an input method is composing (pinyin, kana), the text is not final:
+    // wait for compositionend instead of searching every keystroke.
+    input.addEventListener('input', (e) => { if (!e.isComposing) schedule(); });
+    input.addEventListener('compositionend', schedule);
     input.addEventListener('keydown', onKey);
     list.addEventListener('mousemove', (e) => {
       const item = e.target.closest('.fds-item');
