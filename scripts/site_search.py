@@ -118,7 +118,7 @@ def sections(body):
     return out
 
 
-def record(locale, page, page_title, heading, anchor, content, kind, keywords=""):
+def record(locale, page, page_title, heading, anchor, content, kind, keywords="", section=""):
     return {
         "id": hashlib.md5(f"{page}#{anchor}#{heading}".encode()).hexdigest(),
         "locale": locale,
@@ -130,10 +130,40 @@ def record(locale, page, page_title, heading, anchor, content, kind, keywords=""
         "content": content[:MAX_CONTENT],
         "kind": kind,
         "rank": RANK[kind],
+        "section": section,
     }
 
 
-def page_records(root, path, locale):
+def nav_trails(root):
+    """Map each page in docs.json navigation to its group › subgroup trail, the
+    breadcrumb Mintlify shows (tabs are left out).
+
+    Also returns (locale, spec path, trail) for every OpenAPI spec the navigation
+    references, so API operations get the trail of the group that lists them.
+    """
+    doc = json.loads((root / "docs.json").read_text(encoding="utf-8"))
+    pages, specs = {}, set()
+
+    def walk(node, locale, trail):
+        if isinstance(node, list):
+            for value in node:
+                walk(value, locale, trail)
+        elif isinstance(node, str):
+            pages.setdefault("/" + node.strip("/"), " › ".join(trail))
+        elif isinstance(node, dict):
+            locale = node.get("language", locale)
+            label = node.get("group")
+            trail = trail + [label] if label else trail
+            if isinstance(node.get("openapi"), str):
+                specs.add((locale, root / node["openapi"], " › ".join(trail)))
+            for key in ("languages", "tabs", "groups", "pages"):
+                walk(node.get(key), locale, trail)
+
+    walk(doc.get("navigation", {}), None, [])
+    return pages, sorted(specs)
+
+
+def page_records(root, path, locale, trails=None):
     fields, body = front_matter(path.read_text(encoding="utf-8"))
     if fields.get("url"):
         # The page only links to another site; it has no content of its own.
@@ -160,32 +190,13 @@ def page_records(root, path, locale):
         if not heading and not content:
             continue
         out.append(record(locale, page, title, heading, anchor, content, kind,
-                          keywords if not heading else ""))
+                          keywords if not heading else "", (trails or {}).get(page, "")))
     return out
 
 
-def openapi_specs(root):
-    doc = json.loads((root / "docs.json").read_text(encoding="utf-8"))
-    found = []
-
-    def walk(node, locale):
-        if isinstance(node, dict):
-            locale = node.get("language", locale)
-            if isinstance(node.get("openapi"), str):
-                found.append((locale, root / node["openapi"]))
-            for value in node.values():
-                walk(value, locale)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value, locale)
-
-    walk(doc.get("navigation", {}), None)
-    return sorted(set(found))
-
-
-def api_records(root):
+def api_records(root, specs):
     out = []
-    for locale, path in openapi_specs(root):
+    for locale, path, trail in specs:
         if locale not in LOCALES:
             continue
         spec = json.loads(path.read_text(encoding="utf-8"))
@@ -199,21 +210,23 @@ def api_records(root):
                     plain(op.get("description", "")),
                     plain(op.get("x-mint", {}).get("content", "")),
                 ]))
+                section = " › ".join(filter(None, [trail, (op.get("tags") or [""])[0]]))
                 out.append(record(locale, href.rstrip("/"), op.get("summary") or api_path,
-                                  "", "", content, "reference"))
+                                  "", "", content, "reference", section=section))
     return out
 
 
 def build(root=ROOT):
+    trails, specs = nav_trails(root)
     records = []
     for locale in LOCALES:
         pages = [p for p in sorted((root / locale).rglob("*.md*")) if p.suffix in (".mdx", ".md")]
-        found = [r for p in pages for r in page_records(root, p, locale)]
+        found = [r for p in pages for r in page_records(root, p, locale, trails)]
         if not found:
             # Syncing an empty set would delete the whole hosted index.
             raise SystemExit(f"no records under {root / locale}: refusing to build the index")
         records.extend(found)
-    records.extend(api_records(root))
+    records.extend(api_records(root, specs))
     unique = {}
     for r in records:
         unique.setdefault(r["id"], r)

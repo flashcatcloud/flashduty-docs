@@ -141,20 +141,35 @@ class ApiRecordsTest(unittest.TestCase):
             (root / "api-reference").mkdir()
             spec = {"paths": {"/channel/list": {"post": {
                 "summary": "查询协作空间列表",
+                "tags": ["协作空间"],
                 "description": "按条件查询",
                 "x-mint": {"href": "/zh/api-reference/on-call/channel-list", "content": "## 限制说明\n\n每分钟 300 次"},
             }}}}
             (root / "api-reference/on-call.openapi.zh.json").write_text(json.dumps(spec), encoding="utf-8")
             (root / "docs.json").write_text(json.dumps({"navigation": {"languages": [
-                {"language": "zh", "tabs": [{"tab": "API", "groups": [{"openapi": "api-reference/on-call.openapi.zh.json"}]}]},
+                {"language": "zh", "tabs": [{"tab": "API", "groups": [{"group": "On-call", "openapi": "api-reference/on-call.openapi.zh.json"}]}]},
             ]}}), encoding="utf-8")
-            records = SITE.api_records(root)
+            records = SITE.api_records(root, SITE.nav_trails(root)[1])
         self.assertEqual(len(records), 1)
         r = records[0]
         self.assertEqual((r["page"], r["page_title"], r["kind"], r["locale"]),
                          ("/zh/api-reference/on-call/channel-list", "查询协作空间列表", "reference", "zh"))
         self.assertIn("POST /channel/list", r["content"])
         self.assertIn("每分钟 300 次", r["content"])
+        self.assertEqual(r["section"], "On-call › 协作空间")
+
+
+class NavTrailsTest(unittest.TestCase):
+    def test_group_trail_without_tab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs.json").write_text(json.dumps({"navigation": {"languages": [
+                {"language": "zh", "tabs": [{"tab": "On-call", "groups": [
+                    {"group": "集成中心", "pages": ["zh/a", {"group": "告警集成", "pages": ["zh/b"]}]},
+                ]}]},
+            ]}}), encoding="utf-8")
+            pages, _ = SITE.nav_trails(root)
+        self.assertEqual(pages, {"/zh/a": "集成中心", "/zh/b": "集成中心 › 告警集成"})
 
 
 class SettingsTest(unittest.TestCase):

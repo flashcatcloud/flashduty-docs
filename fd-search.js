@@ -22,10 +22,10 @@
     : { url: '/_search', key: '', hybrid: null };
 
   const TEXT = {
-    zh: { placeholder: '搜索文档', empty: '没有找到相关内容', error: '搜索暂时不可用，请稍后再试',
-          hint: '↑↓ 选择　Enter 打开　Esc 关闭', reference: 'API', changelog: '更新日志', close: '关闭' },
-    en: { placeholder: 'Search docs', empty: 'No results', error: 'Search is unavailable right now. Try again later.',
-          hint: '↑↓ select   Enter open   Esc close', reference: 'API', changelog: 'Changelog', close: 'Close' },
+    zh: { placeholder: '搜索…', empty: '没有找到相关内容', error: '搜索暂时不可用，请稍后再试',
+          select: '选择', open: '打开', close: '关闭', reference: 'API', changelog: '更新日志' },
+    en: { placeholder: 'Search…', empty: 'No results', error: 'Search is unavailable right now. Try again later.',
+          select: 'Select', open: 'Open', close: 'Close', reference: 'API', changelog: 'Changelog' },
   };
   const ENTRY = '#search-bar-entry, #search-bar-entry-mobile, [data-layout-item="search-entry"]';
   const PRE = '\u0001';
@@ -34,29 +34,49 @@
   const lang = () => (location.pathname.split('/')[1] === 'en' ? 'en' : 'zh');
   const t = () => TEXT[lang()];
 
+  const ICON = {
+    search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    page: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
+    section: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></svg>',
+  };
+
+  // Sizes and colours follow Mintlify's own search dialog.
   const CSS = `
-.fds-overlay{position:fixed;inset:0;z-index:2147483000;background:rgba(15,15,20,.45);display:flex;justify-content:center;align-items:flex-start;padding:12vh 12px 12px}
-.fds-panel{width:100%;max-width:640px;max-height:70vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#fff;color:#18181b;border:1px solid rgba(0,0,0,.08);box-shadow:0 16px 48px rgba(0,0,0,.18);font-size:14px;line-height:1.5}
-.fds-bar{display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid rgba(0,0,0,.08)}
-.fds-bar svg{flex:none;opacity:.5}
-.fds-input{flex:1;min-width:0;height:52px;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:16px}
-.fds-close{flex:none;border:1px solid rgba(0,0,0,.12);border-radius:6px;background:transparent;color:inherit;opacity:.6;font:inherit;font-size:12px;padding:2px 6px;cursor:pointer}
-.fds-list{overflow-y:auto;padding:6px;margin:0;list-style:none}
-.fds-item{display:block;padding:10px 12px;border-radius:8px;color:inherit;text-decoration:none;cursor:pointer}
-.fds-item[aria-selected="true"]{background:rgba(139,92,246,.1)}
-.fds-title{display:flex;align-items:baseline;gap:8px;font-weight:600}
-.fds-title span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fds-tag{flex:none;margin-left:auto;font-size:11px;font-weight:500;padding:0 6px;border-radius:4px;border:1px solid rgba(0,0,0,.12);opacity:.7}
-.fds-snippet{margin-top:2px;opacity:.7;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.fds-panel mark{background:transparent;color:#7c3aed;font-weight:600}
-.fds-state{padding:24px 16px;text-align:center;opacity:.6}
-.fds-foot{padding:8px 14px;border-top:1px solid rgba(0,0,0,.08);font-size:12px;opacity:.55;white-space:pre}
-html.dark .fds-panel{background:#16161a;color:#e4e4e7;border-color:rgba(255,255,255,.1)}
-html.dark .fds-bar,html.dark .fds-foot{border-color:rgba(255,255,255,.1)}
-html.dark .fds-close,html.dark .fds-tag{border-color:rgba(255,255,255,.18)}
-html.dark .fds-item[aria-selected="true"]{background:rgba(139,92,246,.2)}
+.fds-overlay{position:fixed;inset:0;z-index:2147483000;padding:48px;background:rgba(12,11,16,.2);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);font-family:Inter,-apple-system,"system-ui","Segoe UI",sans-serif}
+.fds-overlay[hidden]{display:none}
+.fds-panel{display:flex;flex-direction:column;max-width:640px;margin:0 auto;overflow:hidden;border-radius:20px;border:1px solid rgb(226,225,230);background:#fff;color:rgb(14,13,17);box-shadow:0 20px 50px -12px rgba(88,92,112,.25);font-size:14px;line-height:1.4}
+.fds-bar{padding:6px}
+.fds-field{position:relative;display:flex;align-items:center;height:44px;border-radius:12px;border:1px solid rgb(226,225,230)}
+.fds-field svg{position:absolute;left:16px;color:rgba(14,13,17,.5)}
+.fds-input{flex:1;min-width:0;height:100%;padding:0 64px 0 44px;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:16px}
+.fds-input::placeholder{color:rgba(14,13,17,.5)}
+.fds-close{position:absolute;right:12px;border:0;border-radius:6px;padding:3px 6px;background:rgba(14,13,17,.05);color:rgba(9,9,11,.7);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.fds-list{max-height:calc(100vh - 13rem);overflow-y:auto;overscroll-behavior:contain;margin:0 6px;padding:0 0 6px;list-style:none}
+.fds-list:empty{display:none}
+.fds-item{display:flex;gap:12px;padding:10px 12px;border-radius:12px;color:inherit;text-decoration:none;cursor:pointer}
+.fds-item[aria-selected="true"]{background:rgba(14,13,17,.05)}
+.fds-icon{flex:none;margin-top:2px;color:rgba(14,13,17,.45)}
+.fds-body{min-width:0;flex:1}
+.fds-title{display:flex;gap:8px;align-items:center;font-size:15px}
+.fds-title span,.fds-sub,.fds-snippet{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fds-sub,.fds-snippet{margin-top:2px;font-size:13px;color:rgba(14,13,17,.5)}
+.fds-tag{flex:none;margin-left:auto;padding:1px 6px;border-radius:6px;background:rgba(14,13,17,.05);color:rgba(14,13,17,.6);font-size:11px;font-weight:500;font-style:normal}
+.fds-panel mark{background:transparent;color:#8b5cf6}
+.fds-state{padding:20px 12px;text-align:center;color:rgba(14,13,17,.5)}
+.fds-foot{display:flex;gap:16px;align-items:center;padding:10px 16px;border-top:1px solid rgb(226,225,230);font-size:12px;color:rgba(14,13,17,.55)}
+.fds-panel:has(.fds-list:empty) .fds-foot{display:none}
+.fds-foot span{display:inline-flex;gap:4px;align-items:center}
+.fds-foot span:last-child{margin-left:auto}
+.fds-foot kbd{min-width:18px;padding:1px 4px;border-radius:4px;background:rgba(14,13,17,.07);font:inherit;font-size:11px;text-align:center}
+html.dark .fds-panel{background:rgb(12,11,16);color:#fff;border-color:rgba(255,255,255,.1)}
+html.dark .fds-field,html.dark .fds-foot{border-color:rgba(255,255,255,.1)}
+html.dark .fds-field svg,html.dark .fds-input::placeholder,html.dark .fds-sub,html.dark .fds-snippet,html.dark .fds-state,html.dark .fds-foot{color:rgba(255,255,255,.5)}
+html.dark .fds-icon{color:rgba(255,255,255,.45)}
+html.dark .fds-close,html.dark .fds-tag,html.dark .fds-item[aria-selected="true"]{background:rgba(255,255,255,.06)}
+html.dark .fds-close,html.dark .fds-tag{color:rgba(255,255,255,.7)}
+html.dark .fds-foot kbd{background:rgba(255,255,255,.1)}
 html.dark .fds-panel mark{color:#a78bfa}
-@media (max-width:640px){.fds-overlay{padding:8px}.fds-panel{max-height:calc(100vh - 16px)}.fds-foot{display:none}}`;
+@media (max-width:640px){.fds-overlay{padding:16px}.fds-foot{display:none}}`;
 
   let root = null;
   let input = null;
@@ -72,6 +92,7 @@ html.dark .fds-panel mark{color:#a78bfa}
   const escape = (s) => String(s || '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const marked = (s) => escape(s).split(PRE).join('<mark>').split(POST).join('</mark>');
   const href = (h) => h.page + (h.anchor ? '#' + h.anchor : '');
+  const narrow = () => matchMedia('(max-width:640px)').matches;
 
   function build() {
     const style = document.createElement('style');
@@ -82,18 +103,22 @@ html.dark .fds-panel mark{color:#a78bfa}
     root.hidden = true;
     root.innerHTML = `
 <div class="fds-panel" role="dialog" aria-modal="true">
-  <div class="fds-bar">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <div class="fds-bar"><div class="fds-field">${ICON.search}
     <input class="fds-input" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="fds-list" />
     <button class="fds-close" type="button"></button>
-  </div>
+  </div></div>
   <ul class="fds-list" id="fds-list" role="listbox"></ul>
   <div class="fds-foot"></div>
 </div>`;
     document.body.appendChild(root);
     input = root.querySelector('.fds-input');
     list = root.querySelector('.fds-list');
-    root.addEventListener('mousedown', (e) => { if (e.target === root) close(); });
+    root.addEventListener('mousedown', (e) => { if (!e.target.closest('.fds-panel')) close(); });
+    // The page keeps its scrollbar while the dialog is open (hiding it shifts the
+    // layout sideways), so stop wheel and touch scrolling outside the result list.
+    const keep = (e) => { if (!e.target.closest('.fds-list')) e.preventDefault(); };
+    root.addEventListener('wheel', keep, { passive: false });
+    root.addEventListener('touchmove', keep, { passive: false });
     root.querySelector('.fds-close').addEventListener('click', close);
     input.addEventListener('input', () => {
       clearTimeout(timer);
@@ -112,16 +137,17 @@ html.dark .fds-panel mark{color:#a78bfa}
     });
   }
 
-  function open() {
+  function open(query) {
     if (!root) build();
     const text = t();
     input.placeholder = text.placeholder;
-    root.querySelector('.fds-close').textContent = text.close;
-    root.querySelector('.fds-foot').textContent = text.hint;
+    root.querySelector('.fds-close').textContent = narrow() ? text.close : 'esc';
+    root.querySelector('.fds-foot').innerHTML =
+      `<span><kbd>↑</kbd><kbd>↓</kbd>${text.select}</span><span><kbd>↵</kbd>${text.open}</span><span><kbd>esc</kbd>${text.close}</span>`;
     root.querySelector('.fds-panel').setAttribute('aria-label', text.placeholder);
+    if (typeof query === 'string') input.value = query;
     opener = document.activeElement;
     root.hidden = false;
-    document.documentElement.style.overflow = 'hidden';
     input.focus();
     input.select();
     if (input.value.trim()) search();
@@ -130,15 +156,25 @@ html.dark .fds-panel mark{color:#a78bfa}
   function close() {
     if (!root || root.hidden) return;
     root.hidden = true;
-    document.documentElement.style.overflow = '';
-    if (opener && typeof opener.focus === 'function') opener.focus();
+    if (opener && typeof opener.focus === 'function') opener.focus({ preventScroll: true });
+  }
+
+  // Scroll to the heading once the target page has rendered it.
+  function reveal(hit, tries = 50) {
+    const el = hit.anchor && decodeURIComponent(location.pathname) === hit.page && document.getElementById(hit.anchor);
+    if (el) return el.scrollIntoView();
+    if (tries > 0) setTimeout(() => reveal(hit, tries - 1), 100);
   }
 
   function go(hit) {
     if (!hit) return;
     close();
-    // A plain navigation keeps the #heading (window.mintlify.navigate drops it).
-    location.assign(href(hit));
+    const router = window.next && window.next.router;
+    // Client-side navigation keeps the page shell; a plain load is the fallback.
+    if (!router || typeof router.push !== 'function') return location.assign(href(hit));
+    // scroll: false stops Next from scrolling to the top after we scroll to the heading.
+    router.push(href(hit), { scroll: !hit.anchor });
+    reveal(hit);
   }
 
   async function onKey(e) {
@@ -189,9 +225,9 @@ html.dark .fds-panel mark{color:#a78bfa}
       filter: `locale = "${lang()}"`,
       limit: 8,
       attributesToRetrieve: ['page', 'anchor', 'kind'],
-      attributesToHighlight: ['page_title', 'heading', 'content'],
+      attributesToHighlight: ['page_title', 'heading', 'section', 'content'],
       attributesToCrop: ['content'],
-      cropLength: 40,
+      cropLength: 30,
       highlightPreTag: PRE,
       highlightPostTag: POST,
     };
@@ -213,17 +249,24 @@ html.dark .fds-panel mark{color:#a78bfa}
   }
 
   function render(results) {
-    hits = results;
+    hits = results.map((h) => ({ ...h, heading_len: (h._formatted?.heading || '').replace(/[\u0001\u0002]/g, '').length }));
     active = 0;
     if (!hits.length) return state(t().empty);
     const text = t();
     list.innerHTML = hits.map((h, i) => {
       const f = h._formatted || {};
-      const title = f.heading ? `${marked(f.page_title)} › ${marked(f.heading)}` : marked(f.page_title);
+      // A one- or two-character heading (an A–Z index letter) means nothing alone.
+      const short = f.heading && h.heading_len < 3;
+      const title = f.heading
+        ? (short ? `${marked(f.page_title)} › ${marked(f.heading)}` : marked(f.heading))
+        : marked(f.page_title);
+      const sub = [f.section, f.heading && !short ? f.page_title : ''].filter(Boolean).map(marked).join(' › ');
+      // Show where the words matched only when the title itself does not show it.
+      const snippet = title.includes('<mark>') ? '' : `<div class="fds-snippet">${marked(f.content)}</div>`;
       const tag = h.kind === 'guide' ? '' : `<em class="fds-tag">${escape(text[h.kind])}</em>`;
       return `<li role="none"><a class="fds-item" role="option" aria-selected="${i === 0}" data-i="${i}" href="${escape(href(h))}">
-<div class="fds-title"><span>${title}</span>${tag}</div>
-<div class="fds-snippet">${marked(f.content)}</div></a></li>`;
+<span class="fds-icon">${f.heading ? ICON.section : ICON.page}</span>
+<div class="fds-body"><div class="fds-title"><span>${title}</span>${tag}</div>${sub ? `<div class="fds-sub">${sub}</div>` : ''}${snippet}</div></a></li>`;
     }).join('');
   }
 
@@ -242,5 +285,14 @@ html.dark .fds-panel mark{color:#a78bfa}
       e.stopImmediatePropagation();
       if (type === 'click') open();
     }, true);
+  }
+
+  // Links such as ?search=pagerduty open Mintlify's dialog; open this one instead.
+  const params = new URLSearchParams(location.search);
+  if (params.has('search')) {
+    const query = params.get('search');
+    params.delete('search');
+    history.replaceState(history.state, '', location.pathname + (params.size ? '?' + params : '') + location.hash);
+    open(query);
   }
 })();
