@@ -94,6 +94,7 @@
   // process.env.NODE_ENV.
   let launcher;
   let loading;
+  let visible = false;
   async function launch() {
     if (launcher) return launcher;
     if (!loading) {
@@ -111,6 +112,7 @@
           // The navbar's parent is the flex column that holds the whole page; giving
           // it a right margin makes room for the panel instead of covering the page.
           embeddedPushTarget: (document.getElementById('navbar') || document.body).parentElement,
+          onVisibilityChange: (v) => { visible = v; },
           ...pageProps(),
         });
         // Mintlify switches theme and language without a reload: follow both.
@@ -131,10 +133,15 @@
     return loading;
   }
 
-  async function open(button) {
+  // The button toggles the panel. It opens as a popup until the visitor picks
+  // another window mode in the panel's menu; the widget remembers that choice.
+  async function toggle(button) {
+    if (visible && launcher) { launcher.close(); return; }
     button.setAttribute('aria-busy', 'true');
     try {
-      (await launch()).open();
+      const chat = await launch();
+      if (localStorage.getItem('fc-chat-window-mode-incognito')) chat.open();
+      else chat.open({ windowMode: 'floating' });
     } catch (err) {
       if (window.FC_RUM && typeof window.FC_RUM.addError === 'function') window.FC_RUM.addError(err, { source: 'fd-ask' });
       alert(TEXT[lang()].failed);
@@ -149,7 +156,7 @@
     b.className = 'fda-btn' + (iconOnly ? ' fda-icon' : '');
     b.setAttribute('aria-label', TEXT[lang()].button);
     b.innerHTML = ICON + '<span>' + TEXT[lang()].button + '</span>';
-    b.addEventListener('click', () => open(b));
+    b.addEventListener('click', () => toggle(b));
     return b;
   }
 
