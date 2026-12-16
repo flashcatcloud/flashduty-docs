@@ -2,9 +2,9 @@
 // this one takes over the search entry (the navbar button and Cmd/Ctrl+K) and
 // queries the site search index that scripts/site_search.py builds.
 //
-// Hosted site: hybrid (keyword + semantic) search against the public Meilisearch
-// endpoint with a search-only key scoped to the site search index.
-// Offline docs image: keyword search through the image's own /_search route; its
+// Both deployments run keyword search on the same index. Hosted site: the public
+// Meilisearch endpoint with a search-only key scoped to the site search index.
+// Offline docs image: the image's own /_search route; its
 // build rewrites the MODE line below to 'onprem' (same byte length: the export
 // inlines this file into length-prefixed page payloads).
 (() => {
@@ -18,9 +18,8 @@
         url: 'https://meili.flashcat.cloud/indexes/' + INDEX + '/search',
         // Search-only key: action `search` on this one index; public by design.
         key: '5b12c3b1a8cbfbcc5a2b74ed347079b1c4aa3783917ee02a04457da24ffb527b',
-        hybrid: { embedder: 'default', semanticRatio: 0.5 },
       }
-    : { url: '/_search', key: '', hybrid: null };
+    : { url: '/_search', key: '' };
 
   const TEXT = {
     zh: { placeholder: '搜索…', empty: '没有找到相关内容', error: '搜索暂时不可用，请稍后再试',
@@ -253,7 +252,6 @@ html.dark .fds-panel mark{color:#a78bfa}
       highlightPreTag: PRE,
       highlightPostTag: POST,
     };
-    if (BACKEND.hybrid) body.hybrid = BACKEND.hybrid;
     const headers = { 'Content-Type': 'application/json' };
     if (BACKEND.key) headers.Authorization = 'Bearer ' + BACKEND.key;
     let data;
