@@ -160,21 +160,37 @@ html.dark .fds-panel mark{color:#a78bfa}
     if (opener && typeof opener.focus === 'function') opener.focus({ preventScroll: true });
   }
 
-  // Scroll to the heading once the target page has rendered it.
+  // Scroll to the heading once the target page has rendered it, and put the
+  // #heading back in the address bar (Mintlify's navigate drops it).
   function reveal(hit, tries = 50) {
-    const el = hit.anchor && decodeURIComponent(location.pathname) === hit.page && document.getElementById(hit.anchor);
-    if (el) return el.scrollIntoView();
-    if (tries > 0) setTimeout(() => reveal(hit, tries - 1), 100);
+    if (!hit.anchor) return;
+    const el = decodeURIComponent(location.pathname) === hit.page && document.getElementById(hit.anchor);
+    if (!el) {
+      if (tries > 0) setTimeout(() => reveal(hit, tries - 1), 100);
+      return;
+    }
+    el.scrollIntoView();
+    if (decodeURIComponent(location.hash.slice(1)) !== hit.anchor) {
+      history.replaceState(history.state, '', '#' + encodeURIComponent(hit.anchor));
+    }
   }
 
+  // Open a result without reloading the page: the hosted site exposes
+  // window.mintlify.navigate, `mint dev` exposes the Next router; anything else
+  // gets a plain page load.
   function go(hit) {
     if (!hit) return;
     close();
+    const navigate = window.mintlify && window.mintlify.navigate;
     const router = window.next && window.next.router;
-    // Client-side navigation keeps the page shell; a plain load is the fallback.
-    if (!router || typeof router.push !== 'function') return location.assign(href(hit));
-    // scroll: false stops Next from scrolling to the top after we scroll to the heading.
-    router.push(href(hit), { scroll: !hit.anchor });
+    if (typeof navigate === 'function') {
+      navigate(hit.page);
+    } else if (router && typeof router.push === 'function') {
+      // scroll: false stops Next from scrolling to the top after we scroll to the heading.
+      router.push(href(hit), { scroll: !hit.anchor });
+    } else {
+      return location.assign(href(hit));
+    }
     reveal(hit);
   }
 
