@@ -123,7 +123,8 @@ html.dark .fds-panel mark{color:#a78bfa}
     root.querySelector('.fds-close').addEventListener('click', close);
     const schedule = () => {
       clearTimeout(timer);
-      timer = setTimeout(search, 120);
+      // Search once typing pauses; a shorter wait fires on almost every keystroke.
+      timer = setTimeout(search, 250);
     };
     // While an input method is composing (pinyin, kana), the text is not final:
     // wait for compositionend instead of searching every keystroke.
