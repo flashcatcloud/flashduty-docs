@@ -16,6 +16,7 @@ flashduty-docs/
 ├── integration-docs/    # Integration pages embedded in the product; released to the CDN and npm (see integration-docs/README.md)
 ├── scripts/             # api_path_redirects.py, lint_openapi.py, upload.sh, site_search.py, review.sh
 ├── fd-search.js         # Site search box (Mintlify runs every root .js on every page); index built by scripts/site_search.py
+├── fd-rum.js            # Flashcat RUM, loaded only on docs.flashduty.com
 ├── glossary.md          # zh → en terminology (the only copy; skills link to it)
 ├── .agents/skills/      # Agent skills (.claude/skills is a symlink to it)
 └── logo/ images/
@@ -35,6 +36,7 @@ python3 scripts/lint_openapi.py
   && node --test scripts/build-docs-bundle.test.mjs)
 MEILI_ENDPOINT=... MEILI_API_KEY=... MEILI_INDEX=... bash scripts/upload.sh   # Meilisearch upload for the AI Q&A bot
 python3 -m unittest tests/test_site_search.py   # site search records; CI syncs index flashduty-docs-site
+node tests/search_smoke.mjs [base-url]          # browser check of the search box (needs playwright); runs hourly in CI
 ```
 
 The site search box links each result to `page#heading-id`. `scripts/site_search.py` derives the id from the heading text the way Mintlify renders it; the offline docs image fails its build if any id is missing from the exported pages.

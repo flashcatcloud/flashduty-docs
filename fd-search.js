@@ -240,7 +240,11 @@ html.dark .fds-panel mark{color:#a78bfa}
       if (!res.ok) throw new Error('HTTP ' + res.status);
       data = await res.json();
     } catch (err) {
-      if (err.name !== 'AbortError' && mine === seq) state(t().error);
+      if (err.name !== 'AbortError' && mine === seq) {
+        state(t().error);
+        // Hosted site only: fd-rum.js defines FC_RUM there.
+        if (window.FC_RUM) window.FC_RUM.onReady(() => window.FC_RUM.addError(err, { source: 'fd-search' }));
+      }
       return;
     }
     if (mine !== seq) return;
