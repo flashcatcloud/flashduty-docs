@@ -4,9 +4,8 @@
 One record per page section (the text under each ## / ### heading), plus one
 record per OpenAPI operation, built from zh/ and en/ and the OpenAPI specs
 that docs.json references. Index settings live in site-search-settings.json.
-The embedder used for hybrid search is configured on the hosted index once and
-is never touched here, so the same records and settings serve the hosted site
-(hybrid search) and the offline docs image (keyword search only).
+The same records and settings serve the hosted site and the offline docs image;
+both run keyword search.
 
     site_search.py sync                  sync the index named by MEILI_INDEX at
                                          MEILI_ENDPOINT (key: MEILI_API_KEY)
