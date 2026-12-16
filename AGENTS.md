@@ -16,6 +16,7 @@ flashduty-docs/
 ├── integration-docs/    # Integration pages embedded in the product; released to the CDN and npm (see integration-docs/README.md)
 ├── scripts/             # api_path_redirects.py, lint_openapi.py, upload.sh, site_search.py, review.sh
 ├── fd-search.js         # Site search box (Mintlify runs every root .js on every page); index built by scripts/site_search.py
+├── fd-ask.js            # Ask AI button + side panel (on when CONFIG.appKey is set; offline image: /_ask-ai.json)
 ├── fd-rum.js            # Flashcat RUM, loaded only on docs.flashduty.com
 ├── glossary.md          # zh → en terminology (the only copy; skills link to it)
 ├── .agents/skills/      # Agent skills (.claude/skills is a symlink to it)
