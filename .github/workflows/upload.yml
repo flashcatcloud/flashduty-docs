@@ -1,6 +1,8 @@
 # Publish the docs for AI Q&A: sync them into Meilisearch, and publish
 # flashduty-docs.tar.gz (the same docs as Markdown files, plus the OpenAPI
 # specs and glossary) for tools that grep and read the docs directly.
+# Also sync the site search index (flashduty-docs-site, one record per page
+# section) that the docs search box (fd-search.js) queries.
 #
 # The Meilisearch sync covers the whole doc set: all docs are upserted and
 # index documents whose source file is gone are deleted.
@@ -11,7 +13,11 @@
 # Per-environment secrets (all required, keep as secrets to hide Meilisearch endpoint):
 #   MEILI_ENDPOINT  - Meilisearch instance URL
 #   MEILI_API_KEY   - API key with documents read/write permission
-#   MEILI_INDEX     - Target index name
+#   MEILI_INDEX     - Target index name (the AI Q&A index)
+# The site search index name is fixed: flashduty-docs-site. Its sync also
+# creates the index and applies scripts/site-search-settings.json, so the key
+# needs indexes.create, indexes.compact, settings.update and tasks.get besides
+# documents.*.
 # Branch mapping for the Meilisearch sync: main -> production,
 # test -> development.
 #
@@ -32,6 +38,9 @@ on:
       - 'docs.json'
       - 'api-reference/**'
       - 'glossary.md'
+      - 'scripts/site_search.py'
+      - 'scripts/site-search-settings.json'
+      - 'tests/test_site_search.py'
       - 'integration-docs/scripts/*docs-bundle*'
       - 'integration-docs/scripts/oss-cdn.mjs'
       - 'integration-docs/scripts/cdn-url.mjs'
@@ -75,6 +84,26 @@ jobs:
         run: |
           chmod +x ./scripts/upload.sh
           bash ./scripts/upload.sh
+
+  site-search:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'development') }}
+    concurrency:
+      group: site-search-${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'development') }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test site search records
+        run: python3 -m unittest tests/test_site_search.py
+
+      - name: Sync site search index
+        env:
+          MEILI_ENDPOINT: ${{ secrets.MEILI_ENDPOINT }}
+          MEILI_API_KEY: ${{ secrets.MEILI_API_KEY }}
+          MEILI_INDEX: flashduty-docs-site
+        run: python3 scripts/site_search.py sync
 
   bundle:
     if: github.ref == 'refs/heads/main'
