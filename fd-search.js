@@ -16,7 +16,8 @@
   const BACKEND = MODE === 'online'
     ? {
         url: 'https://meili.flashcat.cloud/indexes/' + INDEX + '/search',
-        key: 'PUBLIC_SEARCH_KEY',
+        // Search-only key: action `search` on this one index; public by design.
+        key: '5b12c3b1a8cbfbcc5a2b74ed347079b1c4aa3783917ee02a04457da24ffb527b',
         hybrid: { embedder: 'default', semanticRatio: 0.5 },
       }
     : { url: '/_search', key: '', hybrid: null };
