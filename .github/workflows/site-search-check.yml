@@ -1,0 +1,75 @@
+# Hourly browser check of the search box on the hosted docs site
+# (tests/search_smoke.mjs). It catches both our own regressions and Mintlify
+# changes that break fd-search.js.
+#
+# Scheduled runs, and manual runs with `report` ticked, report to a Flashduty
+# standard alert integration: a failure raises a Critical alert, the next
+# passing run resolves it (same alert_key).
+# Secret DOCS_CI_ALERT_KEY holds that integration's key.
+name: Site search check
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Site to check
+        default: https://docs.flashduty.com
+      report:
+        description: Report the result to Flashduty, as scheduled runs do
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-search-check
+
+jobs:
+  check:
+    # Playwright 1.58 ships no Chromium for newer Ubuntu images.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --no-package-lock playwright@1.58.2
+          npx playwright install --with-deps chromium
+
+      - name: Check the search box
+        id: smoke
+        run: node tests/search_smoke.mjs "${{ inputs.base || 'https://docs.flashduty.com' }}" 2>&1 | tee smoke.log
+
+      - name: Report to Flashduty
+        if: always() && (github.event_name == 'schedule' || inputs.report) && steps.smoke.outcome != 'skipped'
+        env:
+          ALERT_KEY: ${{ secrets.DOCS_CI_ALERT_KEY }}
+          OUTCOME: ${{ steps.smoke.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$ALERT_KEY" ] || { echo "DOCS_CI_ALERT_KEY is not set"; exit 1; }
+          python3 - <<'EOF'
+          import json, os, urllib.request
+          ok = os.environ["OUTCOME"] == "success"
+          failed = [l for l in open("smoke.log", encoding="utf-8").read().splitlines() if l.startswith("FAIL")]
+          body = {
+              "alert_key": "docs-site-search-check",
+              "event_status": "Ok" if ok else "Critical",
+              "title_rule": "docs.flashduty.com search box check failed",
+              "description": ("\n".join(failed) or "the check did not finish") + "\n" + os.environ["RUN_URL"],
+              "labels": {"check": "site-search", "site": "docs.flashduty.com", "run": os.environ["RUN_URL"]},
+          }
+          req = urllib.request.Request(
+              "https://api.flashcat.cloud/event/push/alert/standard?integration_key=" + os.environ["ALERT_KEY"],
+              data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              print(resp.status, resp.read().decode()[:200])
+          EOF

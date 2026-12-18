@@ -135,7 +135,7 @@ Full glossary: [`glossary.md`](glossary.md)
 | Resource | Link |
 |----------|------|
 | Flashduty Docs | [docs.flashduty.com](https://docs.flashduty.com) |
-| Flashduty Console | [console.flashcat.cloud](https://console.flashcat.cloud/) |
+| Flashduty Console | [console.flashduty.com](https://console.flashduty.com/) |
 | Flashduty Website | [flashcat.cloud](https://flashcat.cloud/) |
 | MCP Server | [flashduty-mcp-server](https://github.com/flashcatcloud/flashduty-mcp-server) |
 | Terraform Provider | [terraform-provider-flashduty](https://github.com/flashcatcloud/terraform-provider-flashduty) |

@@ -94,7 +94,7 @@ func main() {
 
 ## 创建客户端
 
-`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。
+`NewClient` 接收 `app_key` 与零到多个 `Option`。`app_key` 为空会直接返回错误。默认 Base URL 为 `https://api.flashcat.cloud`，默认 HTTP 超时为 30 秒，默认 User-Agent 为 `go-flashduty`。文件上传对这个超时的用法不同：它是「多久没有进展」的上限，不是整次上传的总时长（见下方 `WithTimeout`）。
 
 ```go
 client, err := flashduty.NewClient("YOUR_APP_KEY",
@@ -112,7 +112,7 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 | Option | 说明 |
 |--------|------|
 | `WithBaseURL(raw string)` | 覆盖 API 基础地址（默认 `https://api.flashcat.cloud`）。私有化部署用它指向自有网关；地址可带路径前缀（如 `https://gateway.example.com/api`，请求会打到 `/api/<endpoint>`，结尾带不带 `/` 均可）；非法 URL 会在 `NewClient` 阶段报错 |
-| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时 |
+| `WithTimeout(d time.Duration)` | 设置底层 HTTP 客户端的整体超时（默认 30 秒）。文件上传（`Sessions.UploadAttachment`、`Skills.WriteUpload`、`AlertEnrichment.MappingDataWriteUpload`）把它当作**无进展上限**：连续 `d` 没有读到数据，或正文发完后 `d` 内等不到响应，才判定失败；上传总时长不受限。传 `0` 表示不设上限 |
 | `WithUserAgent(ua string)` | 设置每个请求携带的 `User-Agent` 头 |
 | `WithHTTPClient(hc *http.Client)` | 替换底层 `*http.Client`；传入 `nil` 时忽略 |
 | `WithTransport(rt http.RoundTripper)` | 设置自定义 `http.RoundTripper`，是接入重试、缓存、链路追踪、限流等中间件的惯用切入点；传入 `nil` 时忽略 |
@@ -183,6 +183,10 @@ client, err := flashduty.NewClientWithAccessToken(accessToken,
 | `client.Issues` | RUM 问题 |
 | `client.Resources` | RUM 资源 |
 | `client.SessionReplay` | RUM 会话回放 |
+| `client.BehaviorEvents` | RUM 行为事件：增删改查、隐藏/取消隐藏、历史、预览与原始点击 |
+| `client.Funnels` | RUM 漏斗：保存的漏斗增删改查，以及查询、分步、流失原因与趋势 |
+| `client.Heatmaps` | RUM 热力图：页面列表、点击热区、元素、滚动与背景图 |
+| `client.UserLookup` | RUM 用户查找：按用户查会话、事件与路径 |
 | `client.Sourcemaps` | RUM Sourcemap |
 
 <Note>
@@ -211,6 +215,16 @@ client, err := flashduty.NewClientWithAccessToken(accessToken,
 
 发布流程与存储期限见 [创建状态页草稿](/zh/api-reference/on-call/status-pages/status-page-draft-create)。
 
+### 状态页地址
+
+状态页的读取与创建响应带 `URLs`（`StatusPageURLs`）：`Info` 返回的 `StatusPageInfoResponse`、`Create` 返回的 `CreateStatusPageResponse`，以及 `ReadPageList` 列表中的每个 `StatusPageItem`。
+
+- `Cn` 与 `Intl` 分别是大陆主机与国际主机上的地址，仅在同时提供两种主机的部署上、且页面公开时出现。`Default` 是部署的单一主机地址：没有分区主机时公开页面用它，内部状态页（需登录的控制台链接）也用它。
+- `CustomDomain` 只在自定义域名已验证并路由到该页时出现。没有地址的键直接省略，取值前按空字符串判断。
+- 对外给出状态页链接时用 `URLs` 里的值，不要用 `URLName` 自己拼。
+
+自定义域名的配置与生效条件见[配置状态页基础信息](/zh/on-call/statuspage/create-manage-page#自定义域名)。
+
 ### 知识
 
 `client.Knowledge` 对应 `/safari/knowledge/*` 的 9 个操作：知识侧为 `PackReadGet`、`PackReadList`、`PackWriteEnsure`、`PackWriteUpdate`、`PackWriteDelete`；知识文件侧为 `FileReadGet`、`FileReadList`、`FileWritePut`、`FileWriteDelete`。
@@ -220,11 +234,12 @@ client, err := flashduty.NewClientWithAccessToken(accessToken,
 
 ### AI SRE 产物
 
-`client.Artifacts` 对应 `/safari/artifact/*` 的 11 个操作：画廊读取侧 `ReadGet`、`ReadList`、`ReadGetFileState`；文件侧 `ReadSign`、`ReadStream`；写入侧 `WritePublish`、`WriteUpdate`、`WriteDelete`；公开分享 `WriteShareEnable`、`WriteShareRevoke`、`WriteShareSync`。
+`client.Artifacts` 对应 `/safari/artifact/*` 的 11 个操作：画廊读取侧 `ReadGet`、`ReadList`、`ReadGetFileState`；文件侧 `ReadSign`、`Download`；写入侧 `WritePublish`、`WriteUpdate`、`WriteDelete`；公开分享 `WriteShareEnable`、`WriteShareRevoke`、`WriteShareSync`。
 
-- `ReadStream` 凭签名 token 下载或预览文件，成功响应体是文件而非 JSON 信封，原始字节放在 `Response.Raw`。
+- `ReadSign` 返回签名 URL，`download_url` 里的 `t` 就是下载 token。`Download(ctx, token)` 用这个 token 取文件字节，返回 `io.ReadCloser`，由调用方负责 `Close`。响应体是任意类型、任意大小的文件，SDK 不解码也不缓存；文件名在响应头的 `Content-Disposition` 里。
+- `Download` 的超时按「无进展」计，不限制整次传输的总时长；需要硬性上限时给 `ctx` 设超时。非 2xx 返回类型化错误，与 JSON 请求一致。
 - 公开分享的快照会过期：`share_enabled` 为 true 且 `share_file_id` 与 `file_id` 不一致时，调用 `WriteShareSync` 把快照刷新为最新内容。
-- 相关导出类型：`PublishedArtifactItem`、`ArtifactShareState`、`SignedUrLs`，以及各 `Artifact*Request` / `Artifact*Response`。
+- 相关导出类型：`PublishedArtifactItem`、`ArtifactShareState`、`SignedURLs`，以及各 `Artifact*Request` / `Artifact*Response`。
 - 产物列表用自己的 `Page` / `Limit` 翻页，见[分页](#分页)；可见范围、签名有效期与分享规则见 [查询产物列表](/zh/api-reference/ai-sre/artifacts/artifact-read-list) 与 [下载或预览文件](/zh/api-reference/ai-sre/artifacts/artifact-read-stream)。
 
 ### AI SRE 自动化规则
@@ -271,7 +286,7 @@ client, err := flashduty.NewClientWithAccessToken(accessToken,
 `client.Applications`（RUM 应用）除应用管理外还覆盖 RUM 远程配置的 5 个方法：`RemoteConfigReadGet`、`RemoteConfigReadHistoryList`、`RemoteConfigReadPreview`、`RemoteConfigWriteUpdate`、`RemoteConfigWriteHistoryRevert`。
 
 - 主要类型：`RemoteConfig`（`enabled`、`activation`、`default`、`rules`、`custom`、`refresh_on_foreground`）、`RemoteConfigValues`（SDK 可调整的采集与采样开关）、`RemoteConfigRule`（`match` 条件加 `set` 取值）、`RemoteConfigHistoryItem`（含 `version`、`reason`、`content_hash`、`updated_by`），以及 `GetRemoteConfigRequest` / `ListRemoteConfigHistoryRequest` / `PreviewRemoteConfigRequest` / `UpdateRemoteConfigRequest` / `RevertRemoteConfigRequest` 与各自的 `*Response`。
-- 应用本身的 `WriteCreate` / `WriteUpdate` / `ReadInfo` / `ReadInfos` / `ReadList` 还带 `repositories` 字段（`[]RUMApplicationRepository`，仅存在于请求体）：把应用关联到构建它的代码仓库，有序，第一项为主仓库，最多 10 项；每项为 `Repo`（`owner/name` 形式的 GitHub 仓库，必填）加可选的 `Subdir`（应用在仓库内所在的目录，`.` 表示仓库根目录，空值保存为 `.`）。创建时传入即建立关联；更新时传入即整体替换、传空数组清空、省略则保持不变；`ReadInfo` / `ReadInfos` / `ReadList` 会把它回显在 `RUMApplicationItem` 上。关联本身不授予任何访问权限：AI 会话只能读取账户 GitHub App 安装已授权的仓库。该字段目前只在 API/SDK 层提供，控制台的应用管理页不暴露仓库关联设置。
+- 应用本身的 `WriteCreate` / `WriteUpdate` / `ReadInfo` / `ReadInfos` / `ReadList` 还带 `repositories` 字段（`[]RUMApplicationRepository`，仅存在于请求体）：把应用关联到构建它的代码仓库，有序，第一项为主仓库，最多 10 项；每项为 `Repo`（`owner/name` 形式的 GitHub 仓库，必填）加可选的 `Subdir`（应用在仓库内所在的目录，`.` 表示仓库根目录，空值保存为 `.`），以及可选的 `Paths`（该仓库负责的页面 URL 路径前缀，只在页面来自多个仓库时需要：按最长前缀把页面归到仓库，每仓库最多 20 个、每个不超过 255 个字符、须以 `/` 开头且不含查询串、片段、空白、反斜杠与 `.`、`..` 段，同一前缀只能出现在一个仓库，为空时省略）。创建时传入即建立关联；更新时传入即整体替换、传空数组清空、省略则保持不变；`ReadInfo` / `ReadInfos` / `ReadList` 会把它回显在 `RUMApplicationItem` 上。关联本身不授予任何访问权限：AI 会话只能读取账户 GitHub App 安装已授权的仓库。该字段目前只在 API/SDK 层提供，控制台的应用管理页不暴露仓库关联设置。
 - 预览的匹配规则见 [预览远程配置](/zh/api-reference/rum/applications/rum-application-remote-config-read-preview)；发布与回滚的校验见 [更新远程配置](/zh/api-reference/rum/applications/rum-application-remote-config-write-update)。
 
 ### 数据源工具调用
@@ -304,7 +319,7 @@ out, _, err := client.DataSources.ToolsInvoke(ctx, req)
 
 `client.DataSources.ReadPrometheusLabelValues(ctx, dataSourceID, labelName)`（`GET /monit/prometheus/api/v1/label/{label_name}/values`）通过监控代理列出某个 Prometheus 兼容数据源上单个标签的全部取值：标签名放在 URL 路径上（SDK 会做路径转义），目标数据源由 `X-DSID` 请求头指定——SDK 用 `dataSourceID` 自动设置该头（传 `0` 或 `labelName` 为空都直接报错）。
 
-- 它的成功响应体不是 Flashduty `{request_id, data}` 信封：响应直接解码为 `PrometheusLabelValuesResponse`（`status` 为 `success` 时 `data` 是标签值字符串数组；为 `error` 时携带 `errorType` 与 `error`）。`Sessions.Subscribe`、`Sessions.Export` 与 `Artifacts.ReadStream` 同样直接返回流或文件。
+- 它的成功响应体不是 Flashduty `{request_id, data}` 信封：响应直接解码为 `PrometheusLabelValuesResponse`（`status` 为 `success` 时 `data` 是标签值字符串数组；为 `error` 时携带 `errorType` 与 `error`）。`Sessions.Subscribe`、`Sessions.Export` 与 `Artifacts.Download` 同样直接返回流或文件。
 - 任何非 2xx 响应都按原文放进 `*ErrorResponse.Message`（`Code` 通常为空），平台的 `text/plain` 与数据源自身的 JSON 错误形态一视同仁。
 
 空结果的含义（未带 `X-DSID` 或集群内 Edge 版本过低）与所需 Edge 版本见 [查询 Prometheus 标签值列表](/zh/api-reference/monitors/data-sources/monit-prometheus-read-label-values)。
@@ -353,6 +368,49 @@ out, _, err := client.DataSources.ToolsInvoke(ctx, req)
 - **计划时间秒、毫秒都收。** `PlannedStartTime` / `PlannedEndTime` 是 `*int64`，传 Unix 秒或毫秒都可以；传 `0` 表示清空，结束时间不得早于开始时间。
 
 `UpdateChangeRequest.ChangeStatus` 只能设为当前状态或其允许流转到的状态，其余取值会被拒绝——合法值来自 `Info` 返回的 `next_statuses`。
+
+## 按 OpenAPI 操作表调用任意接口
+
+业务代码用强类型的服务方法即可。需要在自己的程序里通用地暴露全部接口时（例如写一个自己的 MCP server，或用脚本驱动任意调用），才用 `openapi` 子包加 `client.Call` 这套通用入口：`openapi` 包内嵌随模块发布的 OpenAPI 文档，`Operations()` 列出全部操作，`Lookup(name)` 按名字取单个操作；`Operation.Request` 把参数对象拆成路径与 JSON body，`client.Call` 发出请求并返回信封里的原始 `data`。
+
+```go
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	flashduty "github.com/flashcatcloud/go-flashduty"
+	"github.com/flashcatcloud/go-flashduty/openapi"
+)
+
+op, ok := openapi.Lookup("incident_list") // Access 为 openapi.Read
+if !ok {
+	return fmt.Errorf("unknown operation")
+}
+
+// 参数用 UseNumber 解码，64 位整数（ID、Unix 秒时间戳）才不会丢精度。
+dec := json.NewDecoder(strings.NewReader(
+	`{"start_time":1780000000,"end_time":1780086400,"limit":20}`,
+))
+dec.UseNumber()
+var args map[string]any
+if err := dec.Decode(&args); err != nil {
+	return err
+}
+
+path, body, err := op.Request(args)
+if err != nil {
+	return err
+}
+data, resp, err := client.Call(ctx, op.Method, path, body)
+```
+
+- `Operation` 提供 `Name`、`Method`、`Path`（含 `{param}` 占位）、`Tag`、`Access`、`Input`（参数的 JSON Schema）、`Params` 与 `TimeRange`（参数里的起止时间对，没有或不止一对时为 nil）。`Access` 为 `openapi.Read` 的操作只读，`openapi.Write` 会改动数据，按它决定要不要额外确认。
+- `Operation.Request` 把 path 参数填进路径、query 参数拼进查询串，其余参数作为 JSON body；GET 操作不接受剩余参数，传入会报错。它不支持 header 参数与非 JSON 请求体（如 multipart 上传），这类操作直接返回错误，改用对应的强类型方法。
+- `client.Call` 的 `path` 必须相对 base URL，并以单个 `/` 开头。`body` 原样发出（nil 表示不带 body），因此超过 2^53 的整数不会丢位。
+- 返回的 `data` 是响应信封里的原始 `data`；文件类响应（CSV 导出、归档）返回 nil `data`，字节在 `Response.Raw`。错误类型与强类型方法一致：`*ErrorResponse`，429 时为 `*RateLimitError`。
+
+操作名与接口的对应关系、各接口的参数与权限见 [Open API 参考](/zh/openapi/introduction)。
 
 ## 响应时间戳
 
@@ -539,6 +597,10 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 附件必须挂在已存在的会话下。要在第一条消息之前上传附件，先用 `WriteCreate`（`POST /safari/session/create`）建一个空会话：`AppName` 必填，`EntryKind` 取 `web`、`im`、`api` 或 `automation`，`TeamID` 创建后不可修改。
 
 `UploadAttachment`（`POST /safari/attachment/upload`）把文件存到某个会话下。`SessionAttachmentUploadRequest` 的 `SessionID`、`File`、`Filename` 都必填，单个文件最大 50 MB。返回的 `SessionAttachment` 用 `FilePart()` 转成 `SessionMessagePart`，直接放进下一条消息的 `Parts`：
+
+<Note>
+50 MB 的附件不受 30 秒总时长限制：上传把 `WithTimeout` 当作无进展上限，慢速上行的大文件只要还在持续发送就不会被切断。真正卡住时返回 `flashduty: upload to <url> made no progress for 30s: context deadline exceeded`，用 `errors.Is(err, context.DeadlineExceeded)` 即可判定。需要硬性总时长上限时，改为给 `ctx` 设 `context.WithTimeout`，它照常生效。
+</Note>
 
 ```go
 att, _, err := client.Sessions.UploadAttachment(ctx, &flashduty.SessionAttachmentUploadRequest{
