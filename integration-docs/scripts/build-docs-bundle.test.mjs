@@ -18,7 +18,7 @@ test('parseFrontmatter reads quoted and unquoted fields', () => {
     '---',
     'title: "飞书/Lark"',
     'description: "通过集成飞书自建应用"',
-    'url: https://status.flashcat.cloud',
+    'url: https://status.flashduty.com',
     '---',
     '',
     '# body'
@@ -27,7 +27,7 @@ test('parseFrontmatter reads quoted and unquoted fields', () => {
   assert.deepEqual(parseFrontmatter(text), {
     title: '飞书/Lark',
     description: '通过集成飞书自建应用',
-    url: 'https://status.flashcat.cloud'
+    url: 'https://status.flashduty.com'
   });
 });
 
@@ -41,8 +41,8 @@ test('derivePublicUrl prefers frontmatter url, else derives from the path', () =
     'https://docs.flashduty.com/zh/on-call/integration/instant-messaging/lark'
   );
   assert.equal(
-    derivePublicUrl('zh/statuspage.mdx', { url: 'https://status.flashcat.cloud' }),
-    'https://status.flashcat.cloud'
+    derivePublicUrl('zh/statuspage.mdx', { url: 'https://status.flashduty.com' }),
+    'https://status.flashduty.com'
   );
 });
 
