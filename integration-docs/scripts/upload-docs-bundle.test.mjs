@@ -46,7 +46,7 @@ test('uploadDocsBundle uploads the tarball with gzip headers and refreshes the C
     CDN_BUCKET: 'flashduty-public',
     CDN_REGION: 'oss-cn-beijing',
     CDN_ENDPOINT: 'oss-cn-beijing.aliyuncs.com',
-    CDN_URL: 'https://static.flashcat.cloud',
+    CDN_URL: 'https://static.flashduty.com',
     CDN_DIR: '/flashduty-docs'
   };
 
@@ -69,11 +69,11 @@ test('uploadDocsBundle uploads the tarball with gzip headers and refreshes the C
 
   const cdnUrl = await uploadDocsBundle({ tarPath, env, ossClient, cdnRuntime });
 
-  assert.equal(cdnUrl, 'https://static.flashcat.cloud/flashduty-docs/flashduty-docs.tar.gz');
+  assert.equal(cdnUrl, 'https://static.flashduty.com/flashduty-docs/flashduty-docs.tar.gz');
   assert.deepEqual(uploaded.map((item) => item.ossFilePath), ['/flashduty-docs/flashduty-docs.tar.gz']);
   assert.equal(uploaded[0].localFilePath, tarPath);
   assert.equal(uploaded[0].options.headers['Content-Type'], 'application/gzip');
   assert.equal(uploaded[0].options.headers['Cache-Control'], 'public, max-age=300');
   assert.equal(uploaded[0].options.timeout, 30 * 60 * 1000);
-  assert.deepEqual(refreshed, ['https://static.flashcat.cloud/flashduty-docs/flashduty-docs.tar.gz']);
+  assert.deepEqual(refreshed, ['https://static.flashduty.com/flashduty-docs/flashduty-docs.tar.gz']);
 });

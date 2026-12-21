@@ -7,6 +7,7 @@ export const RESOURCE_HOSTS = new Set([
   'docs-cdn.flashcat.cloud',
   'fcpub-1301667576.cos.ap-nanjing.myqcloud.com',
   'static.flashcat.cloud',
+  'static.flashduty.com',
   'flashduty-public.oss-cn-beijing.aliyuncs.com',
 ]);
 

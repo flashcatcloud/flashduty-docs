@@ -16,7 +16,7 @@
     baseUrl: 'https://api.flashcat.cloud',
     appKey: '424f23c6c0a75b03a3e6a11afff72f33621',
     // Versioned folder; files there never change.
-    assets: 'https://static.flashcat.cloud/docs-ask-ai/49ddab2624fb/',
+    assets: 'https://static.flashduty.com/docs-ask-ai/49ddab2624fb/',
   };
 
   const TEXT = {

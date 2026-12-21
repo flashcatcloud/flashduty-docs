@@ -4,7 +4,7 @@
 // Mintlify preview deployments) never load it.
 (() => {
   if (location.hostname !== 'docs.flashduty.com' || window.FC_RUM) return;
-  const SDK = 'https://static.flashcat.cloud/browser-sdk/latest/flashcat-rum.js';
+  const SDK = 'https://static.flashduty.com/browser-sdk/latest/flashcat-rum.js';
   const rum = (window.FC_RUM = { q: [], onReady(c) { this.q.push(c); } });
   const script = document.createElement('script');
   script.async = true;
