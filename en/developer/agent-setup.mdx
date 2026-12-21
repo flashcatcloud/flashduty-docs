@@ -54,6 +54,12 @@ Ask everything at once, each question with a default:
 - Which channel (`flashduty channel list`), which instance, which alerts to send, and whether to change directly or open a PR.
 - Your plan: reach, the commands you'll run, the full diff, and the backup location.
 - Whether the test alert in step 6 will also reach the existing receivers (for example, when an Alertmanager route sets `continue: true`). If it will, say so and let the user decide whether that's acceptable; if not, route the test alert to Flashduty only.
+- Who the test incident will notify. By default, the test alert in step 6 opens a test incident, which notifies the on-call people according to the channel's escalation rules. Find out and put it in the confirmation:
+  - List the escalation rules with `flashduty channel escalate-rule-list <channel ID> --json`, and compare them with the test alert's severity, labels and the current time to find the rule that will match.
+  - Resolve the people, teams and schedules in the first level of that rule to individual people (`flashduty person infos`, `flashduty team infos`, `flashduty oncall who`), and list each person with the notification methods. When the method is "Follow Personal Preferences", write "per each person's notification settings".
+  - Say that SMS and phone notifications may be charged, and that the channel's chat bots, incident webhooks and similar targets also receive the incident.
+  - When the channel has no escalation rule, or no rule matches, say "no one will be notified".
+  - Ask whether the user accepts this. If the user chooses no notifications, step 6 silences the test alert instead, and no incident is created.
 
 Done: the user confirmed the confirmation.
 
@@ -81,37 +87,31 @@ Done: the configuration validates, is reloaded, and the monitoring process is ru
 
 ## 6. Verify
 
-First, in every channel the alerts will reach, create a temporary silence rule for alerts carrying the **test label** `flashduty_onboarding_test=true`. Give it a window of one hour from now and add `--is-auto-delete`, so that even if you are interrupted, the rule stops at the end of the window and is cleaned up:
+Send a test alert carrying the **test label** `flashduty_onboarding_test=true` (see the integration page for how). If the integration lets you set the alert title, start the title with "[Test]".
+
+By default, the test alert opens a test incident, which notifies according to the escalation rule you checked in the confirmation. Then check each item:
+
+- An alert with the test label reached Flashduty from this integration and opened an incident (the alert returned by `flashduty alert list --integration <integration ID> --since 1h` carries an incident ID).
+- The user confirmed receiving the notifications listed in the confirmation; skip this item when the confirmation said no one will be notified.
+- Recover it (see the integration page for how); in Flashduty both the alert and the incident close automatically. If the channel has automatic closing turned off, close the test incident with `flashduty incident close <incident ID>`.
+- The monitoring process is still running, with no errors or crashes in its log.
+- Existing notifications are unaffected: listing the receivers again matches the discovery table, plus Flashduty; the diff only adds and doesn't change existing routes; the configuration validates, and after the reload the process and its log show no errors.
+- When real alerts arrive, confirm by integration ID and start time that they come from this integration.
+
+Done: every item passes. If any item fails, roll back or stop and explain why; the setup isn't done.
+
+### When the user chooses no notifications
+
+Before sending the test alert, create a temporary silence rule in every channel the alerts will reach, for alerts carrying the test label. Give it a window of one hour from now and add `--is-auto-delete`, so that even if you are interrupted, the rule stops at the end of the window and is cleaned up:
 
 ```bash
 flashduty channel silence-rule-create <channel ID> --rule-name "Onboarding test silence" --is-auto-delete \
   --data '{"filters":[[{"key":"labels.flashduty_onboarding_test","oper":"IN","vals":["true"]}]],"time_filter":{"start_time":<now, Unix seconds>,"end_time":<now + 3600>}}'
 ```
 
-`time_filter` is required. Keep `is_directly_discard` at its default `false`, so alerts are still recorded, only marked as silenced. Then check each item:
+`time_filter` is required. Keep `is_directly_discard` at its default `false`, so alerts are still recorded, only marked as silenced. A silenced test alert creates no incident, and Flashduty notifies no on-call responder about it; if the account has alert-level webhooks, they still receive it.
 
-- An alert with the test label reached Flashduty from this integration (`flashduty alert list --integration <integration ID> --since 1h`).
-- Recover it (see the integration page for how); it closes automatically in Flashduty.
-- The monitoring process is still running, with no errors or crashes in its log.
-- Existing notifications are unaffected: listing the receivers again matches the discovery table, plus Flashduty; the diff only adds and doesn't change existing routes; the configuration validates, and after the reload the process and its log show no errors.
-- When real alerts arrive, confirm by integration ID and start time that they come from this integration.
-
-Whatever the result, delete the temporary silence rules at the end (`flashduty channel silence-rule-delete`).
-
-A silenced test alert is only recorded: it creates no incident, and Flashduty notifies no on-call responder about it. If the account has alert-level webhooks, they still receive it.
-
-Done: every item passes. If any item fails, roll back or stop and explain why; the setup isn't done.
-
-### Optional: test incident
-
-When the user wants to confirm that notifications reach people, send a real test incident. It's a write outside the confirmation, so ask the user first, and say:
-
-- the incident notifies the on-call people according to the channel's escalation rules;
-- SMS and phone notifications may be charged.
-
-Once the user agrees, create the test incident in the target channel (`flashduty incident create --channel <channel ID> --title "<integration name> setup test" --severity Info`), get its link with `flashduty incident detail <incident ID> --fields detail_url` and send it to the user, then close it after the user confirms the notification arrived (`flashduty incident close <incident ID>`). If the user declines, skip this section.
-
-Done: the user confirmed the notification arrived and the test incident is closed, or the user chose to skip.
+The checks are the same, without the incident: instead of "opened an incident" and "received the notifications", confirm that the alert was silenced. Whatever the result, delete the temporary silence rules at the end (`flashduty channel silence-rule-delete`).
 
 ## 7. Clean up
 
@@ -128,7 +128,7 @@ Report only facts you have verified:
 - What you changed: files and backup locations, or the PR link.
 - The result of each step-6 item.
 - Console links: the integration (`detail_url`) and the channel.
-- The test alert: received and recovered, with its alert ID and link (the `detail_url` from `flashduty alert list`); it was silenced, so it created no incident and Flashduty notified no on-call responder about it. If you sent a test incident, add its link and whether the user confirmed the notification.
+- The test alert and test incident: received, recovered and closed, with the alert link (the `detail_url` from `flashduty alert list`) and the incident link (`flashduty incident detail <incident ID> --fields detail_url`), plus who was notified and whether the user confirmed it. If the user chose no notifications, say that the alert was silenced and no incident was created.
 - How to undo: complete commands that can be run as is.
 - Any interruption, rollback, or departure from the confirmation along the way.
 - Files left on the machine, and what the user still needs to do.

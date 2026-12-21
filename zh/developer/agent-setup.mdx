@@ -54,6 +54,12 @@ keywords: ["AI Agent", "Agent 接入", "告警集成", "Flashduty CLI", "Claude 
 - 进哪个协作空间（`flashduty channel list`）、接哪个实例、哪些告警要发、直接改还是开 PR。
 - 您的计划：可达性、要执行的命令、完整 diff、备份位置。
 - 第 6 步的测试告警会不会同时发到原有通知接收方（例如 Alertmanager 路由配了 `continue: true`）。会的话写明，由用户决定是否接受；不接受时，测试告警的路由只发往 Flashduty。
+- 测试故障会通知谁。第 6 步的测试告警默认产生一个测试故障，按协作空间的分派策略通知值班的人。查清后写进确认单：
+  - 用 `flashduty channel escalate-rule-list <空间 ID> --json` 列出分派策略，对照测试告警的级别、标签和当前时间，找出会命中的策略。
+  - 把命中策略第一个环节里的人员、团队和排班解析到具体的人（`flashduty person infos`、`flashduty team infos`、`flashduty oncall who`），列出每个人和通知方式。通知方式是「遵循个人偏好」时写「按各人的通知设置」。
+  - 写明短信和电话通知可能产生费用；协作空间配置的群机器人、故障 Webhook 等也会收到这个故障。
+  - 协作空间没有分派策略、或没有策略命中时，写明「不会通知任何人」。
+  - 问用户是否接受。用户选择不通知时，第 6 步改为静默测试告警，不产生故障。
 
 完成：用户确认了确认单。
 
@@ -81,37 +87,31 @@ keywords: ["AI Agent", "Agent 接入", "告警集成", "Flashduty CLI", "Claude 
 
 ## 6. 验证
 
-先在告警会进入的每个协作空间建一条临时静默规则，拦住带**测试标签** `flashduty_onboarding_test=true` 的告警。时间窗从现在起 1 小时，加上 `--is-auto-delete`，这样即使中途中断，规则也会在时间窗结束后自动失效并被清理：
+发一条带**测试标签** `flashduty_onboarding_test=true` 的测试告警（方法见集成文档）。集成能设置告警标题时，让标题以「[测试]」开头。
+
+默认情况下，测试告警会产生一个测试故障，按确认单里核对过的分派策略通知。然后逐项检查：
+
+- 带测试标签的告警进入了 Flashduty，来自这次的集成，并产生了故障（`flashduty alert list --integration <集成 ID> --since 1h` 返回的告警带有故障 ID）。
+- 用户确认收到了确认单里列出的通知；确认单写明不会通知任何人时跳过这一项。
+- 让它恢复（方法见集成文档），Flashduty 里告警和故障都自动关闭。协作空间关闭了自动关闭时，用 `flashduty incident close <故障 ID>` 关闭测试故障。
+- 监控进程仍在运行，日志里没有报错或崩溃。
+- 原有通知不受影响：重新列出通知接收方，和探查表一致，只多了 Flashduty；diff 只新增、不改原有路由；配置校验通过，重载后进程和日志无报错。
+- 有真实告警时，按集成 ID 和开始时间确认它来自这次的集成。
+
+完成：每一项都通过。任一项不通过，回滚或停下来说明原因，这次接入不算完成。
+
+### 用户选择不通知时
+
+发测试告警前，先在告警会进入的每个协作空间建一条临时静默规则，拦住带测试标签的告警。时间窗从现在起 1 小时，加上 `--is-auto-delete`，这样即使中途中断，规则也会在时间窗结束后自动失效并被清理：
 
 ```bash
 flashduty channel silence-rule-create <空间 ID> --rule-name "接入测试静默" --is-auto-delete \
   --data '{"filters":[[{"key":"labels.flashduty_onboarding_test","oper":"IN","vals":["true"]}]],"time_filter":{"start_time":<当前 Unix 秒>,"end_time":<当前 Unix 秒 + 3600>}}'
 ```
 
-`time_filter` 必填。`is_directly_discard` 保持默认的 `false`，告警仍会记录，只是被标记为静默。然后逐项检查：
+`time_filter` 必填。`is_directly_discard` 保持默认的 `false`，告警仍会记录，只是被标记为静默。被静默的测试告警不产生故障，Flashduty 不会因它通知值班人员；账号配置了告警级 Webhook 时，Webhook 仍会收到它。
 
-- 带测试标签的告警进入了 Flashduty，且来自这次的集成（`flashduty alert list --integration <集成 ID> --since 1h`）。
-- 让它恢复（方法见集成文档），Flashduty 里它自动关闭。
-- 监控进程仍在运行，日志里没有报错或崩溃。
-- 原有通知不受影响：重新列出通知接收方，和探查表一致，只多了 Flashduty；diff 只新增、不改原有路由；配置校验通过，重载后进程和日志无报错。
-- 有真实告警时，按集成 ID 和开始时间确认它来自这次的集成。
-
-无论结果如何，最后都删掉临时静默规则（`flashduty channel silence-rule-delete`）。
-
-被静默的测试告警只记录，不产生故障，Flashduty 不会因它通知值班人员。账号配置了告警级 Webhook 时，Webhook 仍会收到它。
-
-完成：每一项都通过。任一项不通过，回滚或停下来说明原因，这次接入不算完成。
-
-### 可选：测试故障
-
-用户想确认通知能送到人时，发一条真实的测试故障。这是确认单之外的写操作，先单独问用户，问时说清：
-
-- 故障会按协作空间的分派策略通知值班的人；
-- 短信和电话通知可能产生费用。
-
-用户同意后，在目标协作空间创建测试故障（`flashduty incident create --channel <空间 ID> --title "<集成名称> 接入测试" --severity Info`），用 `flashduty incident detail <故障 ID> --fields detail_url` 取到链接发给用户，等用户确认收到通知后关闭它（`flashduty incident close <故障 ID>`）。用户不同意时跳过这一节。
-
-完成：用户确认收到了通知，测试故障已关闭；或用户选择了跳过。
+检查项同上，只是没有故障：「产生了故障」「收到了通知」两项改为确认告警被静默。无论结果如何，最后都删掉临时静默规则（`flashduty channel silence-rule-delete`）。
 
 ## 7. 收尾
 
@@ -128,7 +128,7 @@ flashduty channel silence-rule-create <空间 ID> --rule-name "接入测试静�
 - 改了什么：文件和备份位置，或 PR 链接。
 - 第 6 步每一项的结果。
 - 控制台链接：集成详情（`detail_url`）、协作空间。
-- 测试告警：已收到、已恢复，附上告警 ID 和告警链接（`flashduty alert list` 返回的 `detail_url`）；它被静默，所以没有产生故障，Flashduty 也没有因它通知值班人员。做了测试故障时，附上它的链接和用户确认收到通知的结果。
+- 测试告警和测试故障：已收到、已恢复并关闭，附上告警链接（`flashduty alert list` 返回的 `detail_url`）和故障链接（`flashduty incident detail <故障 ID> --fields detail_url`），以及通知了谁、用户是否确认收到。用户选择不通知时，写明告警被静默、没有产生故障。
 - 撤销方法：可以直接执行的完整命令。
 - 过程中出现过的中断、回滚、对确认单的偏离。
 - 留在本地的文件，以及用户还要做的事。
