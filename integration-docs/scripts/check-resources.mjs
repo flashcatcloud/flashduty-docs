@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 export const RESOURCE_HOSTS = new Set([
   'download.flashcat.cloud',
   'docs-cdn.flashcat.cloud',
+  'docs-cdn.flashduty.com',
   'fcpub-1301667576.cos.ap-nanjing.myqcloud.com',
   'static.flashcat.cloud',
   'static.flashduty.com',

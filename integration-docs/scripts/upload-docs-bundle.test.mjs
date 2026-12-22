@@ -25,7 +25,7 @@ test('uploadDocsBundle rejects a tarball that was never built', async () => {
     CDN_BUCKET: 'bucket',
     CDN_REGION: 'oss-cn-hangzhou',
     CDN_ENDPOINT: 'bucket.oss-cn-hangzhou.aliyuncs.com',
-    CDN_URL: 'https://docs-cdn.flashcat.cloud',
+    CDN_URL: 'https://docs-cdn.flashduty.com',
     CDN_DIR: '/docs'
   };
 
