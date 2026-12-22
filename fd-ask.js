@@ -35,18 +35,17 @@
   };
   const lang = () => (location.pathname.split('/')[1] === 'en' ? 'en' : 'zh');
 
-  const ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
+  // Lucide "sparkles", drawn like the search icon beside it.
+  const ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>';
 
   const style = document.createElement('style');
   style.textContent = `
-.fda-btn{display:inline-flex;align-items:center;gap:6px;flex:none;height:36px;padding:0 12px;border-radius:12px;font-size:14px;font-weight:500;line-height:1;white-space:nowrap;color:rgb(55,65,81);background:transparent;box-shadow:0 0 0 1px rgba(156,163,175,.3);cursor:pointer}
-.fda-btn:hover{box-shadow:0 0 0 1px rgba(75,85,99,.3);color:rgb(17,24,39)}
-.fda-btn svg{color:#8b5cf6}
-.dark .fda-btn{color:rgba(255,255,255,.8);box-shadow:0 0 0 1px rgba(75,85,99,.3)}
-.dark .fda-btn:hover{color:#fff;box-shadow:0 0 0 1px rgba(107,114,128,.3)}
+.fda-btn{display:inline-flex;align-items:center;gap:6px;flex:none;height:32px;padding:0 12px;border:0;border-radius:0 8px 8px 0;font-size:14px;font-weight:500;line-height:1;white-space:nowrap;color:var(--text-main-base);background:color-mix(in srgb,currentColor 5%,transparent);box-shadow:inset 1px 0 0 var(--stroke-main-base);cursor:pointer}
+.fda-btn:hover{color:var(--text-main-strong);background:color-mix(in srgb,currentColor 8%,transparent)}
+[data-layout-item="search-entry"]:has(+ .fda-btn){border-start-end-radius:0;border-end-end-radius:0}
+.fda-btn svg{flex:none;color:var(--text-brand-base)}
 .fda-btn[aria-busy="true"]{opacity:.6;cursor:progress}
-.fda-icon{width:32px;height:32px;padding:0;justify-content:center;box-shadow:none}
-.fda-icon span{display:none}`;
+@media (max-width:1023px){.fda-btn{width:32px;padding:0;justify-content:center;background:transparent;box-shadow:none;border-radius:8px}.fda-btn span{display:none}[data-layout-item="search-entry"]:has(+ .fda-btn){border-radius:8px}}`;
   document.head.appendChild(style);
 
   let config;
@@ -83,7 +82,7 @@
       suggestedQuestions: text.questions.map((q, i) => ({ id: 'docs-' + i, text: q })),
       i18n: { locale: lang() === 'en' ? 'en-US' : 'zh-CN' },
       theme: {
-        primaryColor: '#8B5CF6',
+        primaryColor: '#6161C7',
         borderRadius: '12px',
         colorScheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
       },
@@ -109,9 +108,9 @@
           floating: true,
           hideTrigger: true,
           allowFullscreen: false,
-          // The navbar's parent is the flex column that holds the whole page; giving
+          // The header's parent is the flex column that holds the whole page; giving
           // it a right margin makes room for the panel instead of covering the page.
-          embeddedPushTarget: (document.getElementById('navbar') || document.body).parentElement,
+          embeddedPushTarget: (document.querySelector('[data-layout-item="header"]') || document.body).parentElement,
           onVisibilityChange: (v) => { visible = v; },
           ...pageProps(),
         });
@@ -150,27 +149,28 @@
     }
   }
 
-  function makeButton(iconOnly) {
+  function makeButton() {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'fda-btn' + (iconOnly ? ' fda-icon' : '');
+    b.className = 'fda-btn';
     b.setAttribute('aria-label', TEXT[lang()].button);
     b.innerHTML = ICON + '<span>' + TEXT[lang()].button + '</span>';
     b.addEventListener('click', () => toggle(b));
     return b;
   }
 
-  // Mintlify re-renders the navbar on navigation; put the buttons back each time.
+  // Mintlify re-renders the navbar on navigation; put the button back each time.
   function mount() {
-    const desktop = document.getElementById('search-bar-entry');
-    if (desktop && !desktop.parentElement.querySelector('.fda-btn')) {
-      desktop.parentElement.style.gap = '8px';
-      desktop.after(makeButton(false));
-    }
-    const mobile = document.querySelector('[data-layout-item="search-entry"]');
-    if (mobile && !(mobile.nextElementSibling && mobile.nextElementSibling.classList.contains('fda-btn'))) {
-      mobile.after(makeButton(true));
-    }
+    // Desktop and phone layouts each render their own search entry.
+    document.querySelectorAll('[data-layout-item="search-entry"]').forEach((entry) => {
+      if (!(entry.nextElementSibling && entry.nextElementSibling.classList.contains('fda-btn'))) entry.after(makeButton());
+    });
+    // Page buttons marked data-fd-ask (the home hero) stay hidden until Ask AI is available.
+    document.querySelectorAll('[data-fd-ask]:not([data-fda-bound])').forEach((b) => {
+      b.setAttribute('data-fda-bound', '');
+      b.addEventListener('click', () => toggle(b));
+      b.hidden = false;
+    });
   }
 
   resolveConfig().then((c) => {
