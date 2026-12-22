@@ -126,7 +126,7 @@ test('uploadOpenapiJsonFiles uploads every JSON file, a manifest, and refreshes 
     CDN_BUCKET: 'bucket',
     CDN_REGION: 'oss-cn-hangzhou',
     CDN_ENDPOINT: 'bucket.oss-cn-hangzhou.aliyuncs.com',
-    CDN_URL: 'https://docs-cdn.flashcat.cloud',
+    CDN_URL: 'https://docs-cdn.flashduty.com',
     CDN_DIR: '/docs'
   };
   const ossClient = {
@@ -159,9 +159,9 @@ test('uploadOpenapiJsonFiles uploads every JSON file, a manifest, and refreshes 
   assert.deepEqual(
     refreshed,
     [
-      'https://docs-cdn.flashcat.cloud/docs/api-reference/openapi.en.json',
-      'https://docs-cdn.flashcat.cloud/docs/api-reference/openapi.zh.json',
-      'https://docs-cdn.flashcat.cloud/docs/api-reference/manifest.json'
+      'https://docs-cdn.flashduty.com/docs/api-reference/openapi.en.json',
+      'https://docs-cdn.flashduty.com/docs/api-reference/openapi.zh.json',
+      'https://docs-cdn.flashduty.com/docs/api-reference/manifest.json'
     ]
   );
   assert.equal(uploaded[0].options.headers['Content-Type'], 'application/json; charset=utf-8');

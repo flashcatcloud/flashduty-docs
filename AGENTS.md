@@ -186,7 +186,7 @@ The blog's Vale rules ([flashduty-website#253](https://github.com/flashcatcloud/
 
 Host every doc image on OSS and reference the CDN URL. Don't commit image files to this repo, and don't use local paths such as `/images/...` or relative paths.
 
-- Bucket: `flashduty-docs` (region `oss-cn-beijing`), directory `images/png/`, served as `https://docs-cdn.flashcat.cloud/images/png/<name>.png`.
+- Bucket: `flashduty-docs` (region `oss-cn-beijing`), directory `images/png/`, served as `https://docs-cdn.flashduty.com/images/png/<name>.png`.
 - Recommended: the VS Code / Cursor extension **Aliyun OSS Upload Image** (`vvkee.aliyun-oss-upload-image`). Configure it once in the editor's **user** settings:
 
 ```json
@@ -196,12 +196,12 @@ Host every doc image on OSS and reference the CDN URL. Don't commit image files 
   "aliyun.bucket": "flashduty-docs",
   "aliyun.region": "oss-cn-beijing",
   "aliyun.remotePath": "images/png",
-  "aliyun.domain": "https://docs-cdn.flashcat.cloud"
+  "aliyun.domain": "https://docs-cdn.flashduty.com"
 }
 ```
 
   In a Markdown editor, `Shift+P` uploads the clipboard image and `Shift+O` uploads a chosen file; the extension names the file by content MD5, inserts the CDN URL, and re-uploading the same image reuses the same URL. For `.mdx` files, upload from any `.md` file and paste the URL in. Use your own RAM credentials — ask a maintainer if you don't have them. **Never commit AccessKeys, paste them into docs or PRs, or put them in repo files.**
-- Manual alternative: upload the file to the same bucket and directory with the OSS console or `ossutil` using your own credentials, then reference `https://docs-cdn.flashcat.cloud/images/png/<file name>`.
+- Manual alternative: upload the file to the same bucket and directory with the OSS console or `ossutil` using your own credentials, then reference `https://docs-cdn.flashduty.com/images/png/<file name>`.
 - zh and en use the same image URL. Describe what the image shows in `alt`; don't use file names or timestamps.
 
 ### Dos
