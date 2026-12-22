@@ -85,7 +85,7 @@ mint broken-links
 |--------------|----------------------|
 | Step-by-step instructions | `<Steps>` |
 | Important warnings | `<Warning>` |
-| Best practices | `<Tip>` |
+| Best practices | `<Callout icon="lightbulb">` |
 | Additional notes | `<Note>` |
 | Platform-specific | `<Tabs>` |
 | Multi-language code | `<CodeGroup>` |

@@ -11,12 +11,12 @@ Component selection guide and usage examples.
 | Multi-language code | `<CodeGroup>` | Same feature in different languages |
 | Additional info | `<Accordion>` | Collapsible detailed content |
 | Helpful notes | `<Note>` | Extra useful information |
-| Best practices | `<Tip>` | Expert advice |
 | Important warnings | `<Warning>` | Potential issues |
 | Neutral info | `<Info>` | Background context |
+| Best practices | `<Callout icon="lightbulb">` | Expert advice (theme v2 has no `<Tip>`) |
 | Success confirmation | `<Check>` | Completion status |
 | Image display | `<Frame>` | Bordered image container |
-| Link cards | `<Card>` / `<CardGroup>` | Related page navigation |
+| Link cards | `<Card>` / `<Columns>` | Related page navigation |
 
 ## Callout Components
 
@@ -31,9 +31,9 @@ Supplementary information that doesn't interrupt the main flow.
 ### Tip
 
 ```mdx
-<Tip>
+<Callout icon="lightbulb">
 Best practice recommendations to improve efficiency.
-</Tip>
+</Callout>
 ```
 
 ### Warning
@@ -172,10 +172,10 @@ Use RequestExample and ResponseExample for API documentation:
 </Card>
 ```
 
-### CardGroup
+### Columns
 
 ```mdx
-<CardGroup cols={2}>
+<Columns cols={2}>
 <Card title="API Documentation" icon="code" href="/api">
   Complete API reference.
 </Card>
@@ -183,7 +183,7 @@ Use RequestExample and ResponseExample for API documentation:
 <Card title="Integration Guide" icon="plug" href="/integrations">
   Third-party system integrations.
 </Card>
-</CardGroup>
+</Columns>
 ```
 
 ## API Documentation
