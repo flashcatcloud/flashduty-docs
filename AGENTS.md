@@ -253,7 +253,7 @@ Host every doc image on OSS and reference the CDN URL. Don't commit image files 
 - **Use tables for parameter or option matrices** (field / required / description; mode × capability).
 - **sidebarTitle**: use the short product or feature name and drop suffixes such as "集成"/"integration" (`title: "Stripe 告警集成"`, `sidebarTitle: "Stripe"`).
 - **Keep one source for each number** (limits, prices, thresholds). Reuse it via a Mintlify snippet or a link, and when two pages conflict, fix both in the same change.
-- **Verify facts against product code** (for example the `fc-saas-web` UI and the backend repos) or ask the product owner. Never guess. If you can't confirm something, leave it unchanged and flag it in the PR.
+- **Verify facts against product code** (for example `fc-foundation-app/packages/oncall` and the backend repos) or ask the product owner. Never guess. If you can't confirm something, leave it unchanged and flag it in the PR.
 - **Use stable anchors**: add `<span id="..."></span>` before a heading that is linked from elsewhere, instead of guessing CJK slugs.
 
 ### Don'ts
