@@ -31,7 +31,7 @@ try {
   const x0 = await left();
 
   // The navbar entry opens our dialog, not the built-in one.
-  await page.click('#search-bar-entry');
+  await page.click('[data-layout-item="search-entry"]');
   await page.waitForTimeout(300);
   check('navbar entry opens the search dialog', await overlayShown(page));
   check('built-in search prompt is not shown', (await page.getByText('mint login').count()) === 0);

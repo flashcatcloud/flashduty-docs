@@ -17,15 +17,19 @@ flashduty-docs/
 ├── scripts/             # api_path_redirects.py, lint_openapi.py, upload.sh, site_search.py, review.sh
 ├── fd-search.js         # Site search box (Mintlify runs every root .js on every page); index built by scripts/site_search.py
 ├── fd-ask.js            # Ask AI button + side panel (on when CONFIG.appKey is set; offline image: /_ask-ai.json)
+├── style.css            # Site-wide look: color tokens, header, sidebar, links, integration grid (Mintlify loads root .css on every page)
+├── home.css             # Home page only (zh/home, en/home)
+├── fd-nav.js            # Header rows (theme toggle, navbar links), the logo before an integration page's title, and #anchor scrolling
 ├── fd-rum.js            # Flashcat RUM, loaded only on docs.flashduty.com
 ├── glossary.md          # zh → en terminology (the only copy; skills link to it)
 ├── .agents/skills/      # Agent skills (.claude/skills is a symlink to it)
+├── icons/               # Brand SVGs that Lucide doesn't have
 └── logo/ images/
 ```
 
 ## Commands
 
-Install the CLI first: `npm i -g mint`
+Install or update the CLI first: `npm i -g mint@latest`. The site uses Mintlify theme v2, which older CLI versions don't support.
 
 ```bash
 mint dev                                   # local preview
@@ -180,7 +184,45 @@ The blog's Vale rules ([flashduty-website#253](https://github.com/flashcatcloud/
 
 ### Components
 
-- Prefer Mintlify components where they fit: `<Steps>`, `<Tabs>`, `<Note>`, `<Tip>`, `<Warning>`, `<Frame>`, `<CodeGroup>`, `<Accordion>`. See `.agents/skills/polish-document/components.md`.
+- Prefer Mintlify components where they fit: `<Steps>`, `<Tabs>`, `<Note>`, `<Callout icon="lightbulb">` (tips), `<Warning>`, `<Frame>`, `<CodeGroup>`, `<Accordion>`. See `.agents/skills/polish-document/components.md`.
+- Theme v2 has no `<Tip>` or `<CardGroup>`, and HTML `<details>` renders nothing. Use `<Callout icon="lightbulb">`, `<Columns cols={2}>`, and `<Accordion title="...">`.
+- Icons use [Lucide](https://lucide.dev/icons) names (`docs.json` sets `icons.library` to `lucide`). Lucide has no brand logos, so brands point at an SVG in `icons/` (for example `icon="/icons/slack.svg"`).
+
+**Adding an integration page**
+
+1. Set `icon` in the frontmatter to the logo URL the website uses, for example `https://www.flashduty.com/integrations/jenkins.svg`. It shows in the sidebar and before the title. Without a logo, use a Lucide name; the title then shows no icon.
+2. For an alert or change integration, add a tile to `on-call/integration/{alert,change}-integration/overview.mdx`, in zh and en. Copy an existing `<a className="fd-int">` tile, and use the category and order of the website's [integrations page](https://www.flashduty.com/integrations).
+3. If the product connects through the email integration and has no type of its own, add the `fd-int-tag` label (邮件接入 / Via email) to the tile.
+
+### Visual design
+
+The docs follow the look of [flashduty.com](https://www.flashduty.com): Mintlify theme v2 with the `sequoia` theme, adjusted in `style.css`. When a visual question isn't answered here, match the website.
+
+| Element | Rule |
+| --- | --- |
+| Primary color | `#6161C7` in light mode. In dark mode, `#8181D5` for fills and `#9E9FFD` for text |
+| Where primary is used | Links, and the current item in the sidebar, the table of contents, and `<Tabs>`. Header tabs, cards, and code block tabs stay neutral; the start button is black (white in dark mode) |
+| Sidebar | Group titles are strong and medium weight, pages are secondary gray, and the current page is primary. The fold arrow of an open group shows on hover |
+| Header alignment | The first row is 48px high and the second 40px. The logo lines up with the sidebar icons, the language icon with the table of contents, and the theme icon with the start button's right edge |
+| Page background | `#FAFAFB` light, `#161618` dark. Lines are 8% black or 9% white |
+| Corners | 8px by default, 12px for cards |
+| Cards | One surface above the page (`#FFFFFF` light, `#1C1C1F` dark), no shadow. `<Columns>` joins its cards into one box split by 1px lines, icon on the left. Linked cards show an arrow on hover. Empty cells in the last row are hatched, as they are in the integration grids |
+| Callouts | The icon and color show the type. The automatic title ("Note", "Warning") is hidden, and so is a `title` you pass, so put the key point in the text |
+| Code blocks | The header bar appears only when the block has a file name or tabs |
+| Fonts | Geist for all Latin text, set in `docs.json`. Chinese page titles and H2 use condensed Glow Sans SC; other Chinese text uses the system font |
+| Layout | 84rem maximum width, with hatched bands on both sides and above the footer. Horizontal lines stop at the page frame |
+| Links in body text | Primary color, 60% opacity on hover, and an arrow icon that `style.css` adds. Don't type an arrow after a link |
+| Logos | On a white tile, in both light and dark mode |
+
+When you change styles:
+
+- Use the CSS variables (`--text-main-*`, `--text-brand-base`, `--surface-*`, `--stroke-*`) instead of fixed colors, so dark mode follows.
+- Select elements by `data-layout-item` or `data-component-item`. Mintlify's class names change between releases.
+- Mintlify's own `!important` utilities sit in a CSS layer and win over `!important` in `style.css`. If a background color won't apply, paint it with `background-image`.
+- The first three header tabs share the sidebar's width so that the edge of On-call meets the sidebar line. After renaming or reordering them, update `--fd-tab-1` and `--fd-tab-2` for both languages.
+- Mintlify re-renders the header on navigation. Scripts that add elements (`fd-nav.js`, `fd-ask.js`) must put them back and must not add them twice.
+- Don't write inline styles or per-page CSS in `.mdx` files. The exceptions are the home page (`home.css`) and the logo URL on integration tiles.
+- Check the result in zh and en, light and dark mode, and at phone width.
 
 ### Images
 
@@ -218,7 +260,7 @@ Host every doc image on OSS and reference the CDN URL. Don't commit image files 
 
 - **Don't** start accordion titles with "展开…" or "Click to expand". The title should be the question or the topic.
 - **Don't** put `---` right under a heading, or between sections. Headings already separate them.
-- **Don't** stack callouts (Note + Tip + Warning in a row) or bold half a paragraph.
+- **Don't** stack callouts (Note + tip + Warning in a row) or bold half a paragraph.
 - **Don't** use timestamps or file names as image `alt` text. Describe what the image shows.
 - **Don't** use duplicate or competing names for one thing (状态页 vs 状态页面, 控制台 vs 后台, 自定义操作 vs 自定义动作), or keep two pages for one feature (for example the two Go SDK pages, now merged).
 - **Don't** let numbers conflict across pages or languages (for example 99% vs 99.5%, or < 1s vs < 500ms).
@@ -251,9 +293,9 @@ Feature intro (zh):
 Best-practice cards → list:
 
 ```diff
-- <CardGroup cols={2}>
+- <Columns cols={2}>
 -   <Card title="记录 request_id" icon="clipboard-list">保存每次请求返回的 `request_id`……</Card>
-- </CardGroup>
+- </Columns>
 + - **记录 request_id**：保存每次请求返回的 `request_id`，便于排查和技术支持。
 ```
 
@@ -269,6 +311,8 @@ Best-practice cards → list:
 - [ ] Headings and anchors diffed before/after: no section lost, and every `#anchor` link still resolves.
 - [ ] Renamed or removed pages have redirects in `docs.json`, and new pages are in the nav for both languages.
 - [ ] zh and en are updated together, with matching sections and numbers.
+- [ ] Style or script changes are checked in zh and en, light and dark mode, and at phone width.
+- [ ] New integration pages have an `icon` and, for alert and change integrations, a tile on the overview page.
 - [ ] Images use OSS-hosted CDN URLs (see [Images](#images)); no local image files are committed.
 - [ ] Changed prose passes the [language style](#language-style) rules: 您/you, no AI-voice words, spaces between Chinese and Latin text, and no clause over 40 characters.
 - [ ] Changed pages pass [Reader first](#reader-first-what-goes-on-a-page): no internals the reader can't act on, no internal hosts or names in samples, no roadmap, and every limit, default, and error message the reader needs is still there.
