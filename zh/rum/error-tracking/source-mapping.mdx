@@ -8,8 +8,8 @@ Flashduty 支持多平台的符号文件上传与源码映射，帮助开发者�
 
 - **Web（JavaScript）**：通过 [Flashduty CLI](https://github.com/flashcatcloud/flashcat-cli) 上传 `sourcemap` 文件
 - **微信小程序**：通过 Flashduty CLI 上传 `miniprogram-ci get-dev-source-map` 生成的 `sourcemap.zip`
-- **HarmonyOS**：通过 `@flashcatcloud/hvigor-plugin` 上传 ArkTS `sourceMaps.map`、可选 `nameCache.json` 和 Native `.so` 符号文件
-- **Android**：通过 Gradle 插件自动上传 ProGuard/R8 mapping 文件和 NDK 符号文件
+- **HarmonyOS**：通过 `@flashcatcloud/hvigor-plugin` 上传 ArkTS `sourceMaps.map`、可选 `nameCache.json` 和 Native `.so` 符号文件；打包机无法访问 Flashduty 时可[使用 CLI 上传](#使用-cli-上传-harmonyos-符号文件)
+- **Android**：通过 Gradle 插件自动上传 ProGuard/R8 mapping 文件和 NDK 符号文件；打包机无法访问 Flashduty 时可[使用 CLI 上传](#使用-cli-上传-android-符号文件)
 - **iOS**：通过 Flashduty CLI 上传 dSYM 符号文件
 - **Flutter**：通过 Flashduty CLI 上传 `--split-debug-info` 生成的 Dart AOT 符号文件（`.symbols`），还原 Android 上混淆后的 Dart 异常堆栈；iOS 原生崩溃与原生 iOS 应用一样走 dSYM
 - **Electron**：通过 Flashduty CLI 上传 Breakpad `.sym` 符号文件，按模块 Debug ID 匹配原生崩溃堆栈；详见 [Electron 错误还原](/zh/rum/sdk/electron/error-symbolication)
@@ -245,6 +245,42 @@ HarmonyOS 崩溃栈可能同时包含 **ArkTS / JS 帧** 和 **Native `.so` 帧*
 - 更完整的 HarmonyOS 接入、符号上传和兼容性说明，请继续阅读 [HarmonyOS SDK 高级配置](/zh/rum/sdk/harmony/advanced-config)
 </Warning>
 
+### 使用 CLI 上传 HarmonyOS 符号文件
+
+打包机无法访问 Flashduty 时，可以把构建产物拷到能访问的机器上，用 Flashduty CLI 上传，不需要安装 hvigor 插件。
+
+<Steps>
+  <Step title="安装 Flashduty CLI">
+    需要 Node.js 20 及以上、CLI 0.6.0 及以上：
+
+    ```bash
+    npm install -g @flashcatcloud/flashcat-cli
+    ```
+  </Step>
+  <Step title="拷出构建产物">
+    从模块的构建目录 `<module>/build/<product>` 拷出以下文件，放进同一个目录：
+
+    | 文件 | 位置 | 何时需要 |
+    | --- | --- | --- |
+    | `sourceMaps.map` | `outputs/<target>/mapping` | 必需 |
+    | `nameCache.json` | `cache` 下的 `obfuscation` 目录 | 启用了代码混淆 |
+    | 未 strip 的 `.so` | `intermediates/cmake/<target>/obj` | 包含自行编译的 C/C++ 库 |
+
+    包含多个架构时，请保留 `.so` 所在的架构目录（如 `arm64-v8a`），避免同名文件互相覆盖。
+  </Step>
+  <Step title="执行上传">
+    每个模块执行一次，参数为上一步的目录，也可以直接传模块的构建目录：
+
+    ```bash
+    FLASHCAT_API_KEY=your-api-key flashcat-cli harmony-symbols upload ./symbols \
+      --service my-app \
+      --release-version 1.0.0
+    ```
+
+    `--service` 和 `--release-version` 需与 SDK 上报的值一致。私有化部署时，在命令前加上 `FLASHCAT_SOURCEMAP_INTAKE_URL=https://rum.example.com`（协议 + 域名，不带路径）。
+  </Step>
+</Steps>
+
 ## 上传 Android 符号文件
 
 Android 应用使用 ProGuard/R8 进行代码混淆后，错误堆栈中的类名和方法名会被替换为无意义的短名称。通过上传 mapping 文件，Flashduty 可以将混淆后的堆栈还原为原始代码。
@@ -358,6 +394,51 @@ Android 应用使用 ProGuard/R8 进行代码混淆后，错误堆栈中的类�
     </Warning>
 
     NDK 原生符号文件在 API 中以 `event.type=ndk_symbol_file` 标识，区别于 ProGuard mapping 文件的 `event.type=jvm_mapping_file`。自定义上传集成（不使用 Gradle 插件）时需传入正确的类型字段。
+  </Step>
+</Steps>
+
+### 使用 CLI 上传 Android 符号文件
+
+打包机无法访问 Flashduty 时，可以把构建产物拷到能访问的机器上，用 Flashduty CLI 上传，不需要在那台机器上运行 Gradle。
+
+<Warning>
+打包时请保留 Gradle 插件，不执行上传任务即可。插件会在每次构建时把唯一的构建 ID 写入安装包，用来精确匹配符号文件。没有构建 ID 的应用按服务名和版本号匹配，每次发布都必须使用不同的版本号，否则堆栈可能还原错误。
+</Warning>
+
+<Steps>
+  <Step title="安装 Flashduty CLI">
+    需要 Node.js 20 及以上、CLI 0.6.0 及以上：
+
+    ```bash
+    npm install -g @flashcatcloud/flashcat-cli
+    ```
+  </Step>
+  <Step title="拷出构建产物">
+    以下文件必须来自**同一次构建**：
+
+    | 文件 | 位置 | 何时需要 |
+    | --- | --- | --- |
+    | APK 或 AAB | `build/outputs` | 必需，用于读取构建 ID |
+    | `mapping.txt` | `build/outputs/mapping/<variant>` | 启用了 ProGuard/R8 混淆 |
+    | 未剥离的 `.so` | `build/intermediates/cxx/<构建类型>/<哈希>/obj` | 包含自行编译的 C/C++ 库 |
+  </Step>
+  <Step title="执行上传">
+    `--mapping` 和 `--ndk` 至少传一个，`--ndk` 的值为 `.so` 所在目录：
+
+    ```bash
+    FLASHCAT_API_KEY=your-api-key flashcat-cli android-symbols upload \
+      --mapping ./mapping.txt \
+      --ndk ./obj \
+      --apk ./app-release.apk \
+      --service com.example.app \
+      --release-version 1.2.3
+    ```
+
+    `--service` 和 `--release-version` 需与 SDK 上报的值一致，默认是应用包名和 `versionName`。私有化部署时，在命令前加上 `FLASHCAT_SOURCEMAP_INTAKE_URL=https://rum.example.com`（协议 + 域名，不带路径）。
+
+    <Callout icon="lightbulb">
+    不方便拷出安装包时，可以用 `--build-id` 代替 `--apk`。构建 ID 是安装包内 `assets/datadog.buildId` 文件的内容，可用 `unzip -p app-release.apk assets/datadog.buildId` 查看；AAB 中的路径是 `base/assets/datadog.buildId`。
+    </Callout>
   </Step>
 </Steps>
 
