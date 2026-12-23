@@ -185,7 +185,7 @@ The blog's Vale rules ([flashduty-website#253](https://github.com/flashcatcloud/
 ### Components
 
 - Prefer Mintlify components where they fit: `<Steps>`, `<Tabs>`, `<Note>`, `<Callout icon="lightbulb">` (tips), `<Warning>`, `<Frame>`, `<CodeGroup>`, `<Accordion>`. See `.agents/skills/polish-document/components.md`.
-- Theme v2 has no `<Tip>` or `<CardGroup>`. Use `<Callout icon="lightbulb">` and `<Columns cols={2}>`.
+- Theme v2 has no `<Tip>` or `<CardGroup>`, and HTML `<details>` renders nothing. Use `<Callout icon="lightbulb">`, `<Columns cols={2}>`, and `<Accordion title="...">`.
 - Icons use [Lucide](https://lucide.dev/icons) names (`docs.json` sets `icons.library` to `lucide`). Lucide has no brand logos, so brands point at an SVG in `icons/` (for example `icon="/icons/slack.svg"`).
 
 **Adding an integration page**
@@ -202,9 +202,14 @@ The docs follow the look of [flashduty.com](https://www.flashduty.com): Mintlify
 | --- | --- |
 | Primary color | `#6161C7` in light mode. In dark mode, `#8181D5` for fills and `#9E9FFD` for text |
 | Where primary is used | Links, and the current item in the sidebar, the table of contents, and `<Tabs>`. Header tabs, cards, and code block tabs stay neutral; the start button is black (white in dark mode) |
+| Sidebar | Group titles are strong and medium weight, pages are secondary gray, and the current page is primary. The fold arrow of an open group shows on hover |
+| Header alignment | The first row is 48px high and the second 40px. The logo lines up with the sidebar icons, the language icon with the table of contents, and the theme icon with the start button's right edge |
 | Page background | `#FAFAFB` light, `#161618` dark. Lines are 8% black or 9% white |
 | Corners | 8px by default, 12px for cards |
-| Heading font | Geist for Latin text, condensed Glow Sans SC for Chinese; page titles and H2 only |
+| Cards | One surface above the page (`#FFFFFF` light, `#1C1C1F` dark), no shadow. `<Columns>` joins its cards into one box split by 1px lines, icon on the left. Linked cards show an arrow on hover. Empty cells in the last row are hatched, as they are in the integration grids |
+| Callouts | The icon and color show the type. The automatic title ("Note", "Warning") is hidden, and so is a `title` you pass, so put the key point in the text |
+| Code blocks | The header bar appears only when the block has a file name or tabs |
+| Fonts | Geist for all Latin text, set in `docs.json`. Chinese page titles and H2 use condensed Glow Sans SC; other Chinese text uses the system font |
 | Layout | 84rem maximum width, with hatched bands on both sides and above the footer. Horizontal lines stop at the page frame |
 | Links in body text | Primary color, 60% opacity on hover, and an arrow icon that `style.css` adds. Don't type an arrow after a link |
 | Logos | On a white tile, in both light and dark mode |

@@ -42,7 +42,7 @@
 
   // Sizes and colours follow Mintlify's own search dialog.
   const CSS = `
-.fds-overlay{position:fixed;inset:0;z-index:2147483000;padding:48px;background:var(--surface-elements-backdrop,rgba(12,11,16,.2));-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);font-family:Inter,-apple-system,"system-ui","Segoe UI",sans-serif}
+.fds-overlay{position:fixed;inset:0;z-index:2147483000;padding:48px;background:var(--surface-elements-backdrop,rgba(12,11,16,.2));-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);font-family:Geist,-apple-system,"system-ui","Segoe UI",sans-serif}
 .fds-overlay[hidden]{display:none}
 .fds-panel{display:flex;flex-direction:column;max-width:640px;margin:0 auto;overflow:hidden;border-radius:12px;border:1px solid var(--stroke-main-base);background:var(--surface-main-surface-2);color:var(--text-main-strong);box-shadow:0 20px 50px -12px rgba(16,24,40,.22);font-size:14px;line-height:1.4}
 .fds-bar{padding:6px}
