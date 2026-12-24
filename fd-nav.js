@@ -25,6 +25,7 @@
           el.innerHTML = target.innerHTML;
           el.setAttribute('aria-label', target.getAttribute('aria-label') || '');
         }
+        syncLogoOffset();
       });
     });
     return copy;
@@ -93,6 +94,31 @@
     if (img) root.style.setProperty('--fd-page-logo', `url("${img.src}")`);
   }
 
+  // Keep the overlaid tabs row clear of the navbar logo regardless of its width
+  // (112px matches the default logo: 16px padding + 84px logo + 12px gap).
+  let observedLogo = null;
+  let lastLogoOffset = '';
+  const logoObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncLogoOffset) : null;
+
+  function syncLogoOffset() {
+    const logo = document.querySelector('[data-layout-item="navbar"] [data-layout-item="logo"]');
+    const row = document.querySelector('div:has(> div > [data-layout-item="tabs"])');
+    if (logo !== observedLogo && logoObserver) {
+      logoObserver.disconnect();
+      observedLogo = logo;
+      if (logo) logoObserver.observe(logo);
+    }
+    if (!logo || !row) return;
+    const logoRect = logo.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    if (!logoRect.width || !rowRect.width) return;
+    const next = `${Math.max(112, Math.ceil(logoRect.right - rowRect.left) + 12)}px`;
+    if (next !== lastLogoOffset) {
+      lastLogoOffset = next;
+      document.documentElement.style.setProperty('--fd-logo-offset', next);
+    }
+  }
+
   // Mintlify lazy-loads images without reserving their height, so images above a
   // linked heading push it away after the browser has scrolled to it. Scroll back
   // after each image loads, until the reader scrolls, types or clicks.
@@ -102,7 +128,12 @@
   for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
     addEventListener(type, settle, { capture: true, passive: true });
   }
+  addEventListener('resize', syncLogoOffset, { passive: true });
   document.addEventListener('load', (e) => {
+    if (e.target instanceof HTMLImageElement && e.target.closest('[data-layout-item="logo"]')) {
+      syncLogoOffset();
+      return;
+    }
     if (settled || !location.hash || !(e.target instanceof HTMLImageElement) || !e.target.closest('[data-layout-item="content"]')) return;
     const heading = document.getElementById(decodeURIComponent(location.hash.slice(1)));
     if (heading) heading.scrollIntoView();
@@ -117,6 +148,7 @@
     mountSideFoot();
     mountLinks();
     mountPageLogo();
+    syncLogoOffset();
   }
 
   update();
