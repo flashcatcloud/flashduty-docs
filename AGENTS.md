@@ -208,7 +208,7 @@ The docs follow the look of [flashduty.com](https://www.flashduty.com): Mintlify
 | Header | One 56px row from 1022px up: logo, tabs, pricing and demo links, search with Ask AI, start button. The current tab has a rounded gray background. Search and Ask AI share one pill, split by a thin line, at every width. Below 1022px the theme's two-row header and menu button stay |
 | Page background | `#FAFAFB` light, `#161618` dark |
 | Lines | 8% black or 9% white. Only under the header, above the footer, between home page sections, and inside tables, cards, and parameter lists. No vertical frame lines and no hatching |
-| Table of contents | Short dashes on the right, which open into the full list on hover or keyboard focus. Touch screens keep the full list |
+| Table of contents | Short dashes on the right, which open into the full list on hover or keyboard focus. The pin next to its title keeps the full list open, and the browser remembers the choice. Touch screens always show the full list |
 | Language and theme | At the foot of the sidebar. Pages without a sidebar and narrow screens keep them in the header |
 | Tables | Up to 5 columns, column widths follow the content. With 6 or more, columns share the width equally |
 | Corners | 8px by default, 12px for cards |
