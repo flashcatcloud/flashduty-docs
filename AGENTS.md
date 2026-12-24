@@ -227,6 +227,7 @@ When you change styles:
 - Mintlify's own `!important` utilities sit in a CSS layer and win over `!important` in `style.css`. If a background color won't apply, paint it with `background-image`.
 - After adding or renaming a header tab, check the header at 1022px in English, where it has the least room.
 - Mintlify re-renders the header on navigation. Scripts that add elements (`fd-nav.js`, `fd-ask.js`) must put them back and must not add them twice.
+- Don't nest CSS rules (`&`). Browsers older than Chrome 112, Safari 16.5 and Firefox 117 drop them.
 - Don't write inline styles or per-page CSS in `.mdx` files. The exceptions are the home page (`home.css`) and the logo URL on integration tiles.
 - Check the result in zh and en, light and dark mode, and at phone width.
 
