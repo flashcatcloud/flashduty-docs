@@ -57,7 +57,7 @@ HTTP Pull 在 Flashduty 内完成全部配置，不需要在上游系统中做�
 | :-: | :-: | :-: | :--- |
 | URL | 是 | - | 拉取告警的目标地址，必须以 `http` 或 `https` 开头。支持 Go 模板变量，详见下文「模板变量」。例如：`https://example.com/api/alerts?cursor={{.PageValue}}`。 |
 | 请求方法 | 是 | `GET` | 仅支持 `GET` 或 `POST`。 |
-| 请求头 | 否 | - | Key-Value 列表，常用于携带鉴权信息（`Authorization`、`X-Api-Key` 等）。 |
+| 请求头 | 否 | - | Key-Value 列表，常用于携带鉴权信息（`Authorization`、`X-Api-Key` 等）。`host`、`transfer-encoding`、`content-length`、`connection`、`upgrade`、`te`、`trailer` 为受限请求头（不区分大小写），配置后会被自动忽略。 |
 | 请求体 | 当方法为 `POST` 时必填 | - | 任意字符串，通常为 JSON。当启用游标分页且 **注入位置** 为 `Body` 时，Body 中 **必须** 包含 `{{.PageValue}}` 占位符，例如 `{"cursor":"{{.PageValue}}"}`，否则表单会校验失败。 |
 | 超时时间（秒） | 是 | `10` | 单次 HTTP 请求的超时时间，取值范围 `1 ~ 300`。 |
 | 重试次数 | 是 | `0` | 单次拉取失败时的重试次数，取值范围 `0 ~ 10`。 |
@@ -106,13 +106,13 @@ HTTP Pull 在 Flashduty 内完成全部配置，不需要在上游系统中做�
 
 ## 响应格式
 
-接口响应必须符合 Flashduty 的 [标准告警事件](/zh/on-call/integration/alert-integration/alert-sources/standard-alert) 协议（`response_mode = standard`），核心字段包括 `event_status`、`title_rule`、`alert_key`、`description`、`labels` 等。请直接参考标准告警事件文档了解每个字段的语义与长度限制。
+接口响应必须是 `Content-Type` 为 JSON（含 `json` 或留空）且顶层包含 `items` 数组的 JSON 对象，否则请求会报错（`response missing 'items' array`）。`items` 数组中的每条元素需符合 Flashduty 的 [标准告警事件](/zh/on-call/integration/alert-integration/alert-sources/standard-alert) 协议（`response_mode = standard`），核心字段包括 `event_status`、`title_rule`、`alert_key`、`description`、`labels` 等。请直接参考标准告警事件文档了解每个字段的语义与长度限制。
 
-启用分页时，您的响应需要在标准事件载荷之外，额外暴露一个用于提取下一页游标的字段，路径由 **游标路径** 指定。常见的形态如下：
+启用分页时，您的响应需要在 `items` 数组之外，额外暴露一个用于提取下一页游标的字段，路径由 **游标路径** 指定。常见的形态如下：
 
 ```json
 {
-  "alerts": [
+  "items": [
     { "event_status": "Critical", "title_rule": "cpu idle low than 20%", "alert_key": "host-1" },
     { "event_status": "Warning",  "title_rule": "disk usage > 80%",      "alert_key": "host-2" }
   ],
@@ -121,6 +121,15 @@ HTTP Pull 在 Flashduty 内完成全部配置，不需要在上游系统中做�
   }
 }
 ```
+
+### 拉取配额与限制
+
+| 限制项 | 上限 | 超出后行为 |
+| :--- | :--- | :--- |
+| 单次 HTTP 响应体大小 | 10 MB | 请求失败并中止本轮拉取 |
+| 单页解析事件数 | 100 条 | 超出 `100` 条的部分在当页解析时被截断 |
+| 单次拉取总事件数 | 2000 条 | 达到 `2000` 条后中止翻页，多余事件被截断 |
+| 受限请求头 | `host`、`transfer-encoding`、`content-length`、`connection`、`upgrade`、`te`、`trailer` | 不区分大小写，发送请求时自动忽略 |
 
 ## 默认路由
 
