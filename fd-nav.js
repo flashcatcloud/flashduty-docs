@@ -5,6 +5,8 @@
 // only exists from 63.875rem up); narrower screens keep Mintlify's own menu.
 // Also shows an integration page's logo before its title: Mintlify renders the
 // frontmatter `icon` only in the sidebar, so the title reuses that image.
+// Adds the pin that switches the table of contents between short dashes and the
+// full list; the choice is kept in localStorage.
 // And keeps a linked heading in view while the images above it load.
 (() => {
   if (window.__fdNav) return;
@@ -94,6 +96,41 @@
     if (img) root.style.setProperty('--fd-page-logo', `url("${img.src}")`);
   }
 
+  const PINNED = 'fd-toc-pinned';
+  try {
+    if (localStorage.getItem(PINNED)) document.documentElement.classList.add(PINNED);
+  } catch { /* storage blocked: start with the dashes */ }
+
+  function labelTocPin(pin) {
+    const pinned = document.documentElement.classList.contains(PINNED);
+    const zh = location.pathname.split('/')[1] !== 'en';
+    const label = pinned ? (zh ? '收起目录' : 'Collapse contents') : (zh ? '固定目录' : 'Keep contents open');
+    if (pin.title === label) return;
+    pin.title = label;
+    pin.setAttribute('aria-label', label);
+  }
+
+  function mountTocPin() {
+    const toc = document.querySelector('[data-rail="toc"] > nav');
+    if (!toc) return;
+    let pin = toc.querySelector('.fd-toc-pin');
+    if (!pin) {
+      pin = document.createElement('button');
+      pin.type = 'button';
+      pin.className = 'fd-toc-pin';
+      pin.addEventListener('click', () => {
+        const pinned = document.documentElement.classList.toggle(PINNED);
+        try {
+          if (pinned) localStorage.setItem(PINNED, '1');
+          else localStorage.removeItem(PINNED);
+        } catch { /* storage blocked: the choice lasts until reload */ }
+        labelTocPin(pin);
+      });
+      toc.append(pin);
+    }
+    labelTocPin(pin);
+  }
+
   // Keep the overlaid tabs row clear of the navbar logo regardless of its width
   // (112px matches the default logo: 16px padding + 84px logo + 12px gap).
   let observedLogo = null;
@@ -148,6 +185,7 @@
     mountSideFoot();
     mountLinks();
     mountPageLogo();
+    mountTocPin();
     syncLogoOffset();
   }
 
