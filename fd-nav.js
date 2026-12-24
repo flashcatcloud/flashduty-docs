@@ -1,5 +1,5 @@
 // Puts the theme toggle on the second header row, after the language menu, and
-// the navbar links (pricing, book a demo) on the top row before the start button.
+// the navbar links (pricing, book a demo) right after the tabs.
 // The toggle copy forwards clicks to Mintlify's own toggle; the links copy is
 // plain anchors. style.css hides both originals on wide screens (the second row
 // only exists from 63.875rem up); narrower screens keep Mintlify's own menu.
@@ -12,10 +12,7 @@
 
   const ORIGINAL = '[data-layout-item="theme-toggle"]:not(.fd-theme-copy)';
 
-  function mount() {
-    const lang = document.querySelector('[data-layout-item="language-menu"]');
-    const original = document.querySelector(ORIGINAL);
-    if (!lang || !original || lang.parentElement.querySelector('.fd-theme-copy')) return;
+  function themeCopy(original) {
     const copy = original.cloneNode(true);
     copy.classList.add('fd-theme-copy');
     copy.removeAttribute('id');
@@ -24,22 +21,55 @@
       if (!target) return;
       target.click();
       requestAnimationFrame(() => {
-        copy.innerHTML = target.innerHTML;
-        copy.setAttribute('aria-label', target.getAttribute('aria-label') || '');
+        for (const el of document.querySelectorAll('.fd-theme-copy')) {
+          el.innerHTML = target.innerHTML;
+          el.setAttribute('aria-label', target.getAttribute('aria-label') || '');
+        }
       });
     });
-    lang.after(copy);
+    return copy;
+  }
+
+  function mount() {
+    const lang = document.querySelector('[data-layout-item="language-menu"]');
+    const original = document.querySelector(ORIGINAL);
+    if (!lang || !original || lang.parentElement.querySelector('.fd-theme-copy')) return;
+    lang.after(themeCopy(original));
+  }
+
+  // Language and theme at the bottom of the sidebar. Every page exists in both
+  // languages under the same path, so the language control is a plain link.
+  function mountSideFoot() {
+    const sidebar = document.querySelector('[data-layout-item="sidebar"]');
+    const original = document.querySelector(ORIGINAL);
+    if (!sidebar || !original) return;
+    let foot = sidebar.querySelector('.fd-side-foot');
+    if (!foot) {
+      foot = document.createElement('div');
+      foot.className = 'fd-side-foot';
+      const link = document.createElement('a');
+      link.className = 'fd-lang-link';
+      foot.append(link, themeCopy(original));
+      sidebar.append(foot);
+    }
+    const toZh = location.pathname.split('/')[1] === 'en';
+    const link = foot.firstElementChild;
+    const path = location.pathname.replace(/^\/(zh|en)(?=\/|$)/, toZh ? '/zh' : '/en');
+    if (link.getAttribute('href') === path) return;
+    link.href = path;
+    link.lang = link.hreflang = toZh ? 'zh' : 'en';
+    link.textContent = toZh ? '简体中文' : 'English';
   }
 
   const LINKS = '[data-layout-item="navbar-links"]:not(.fd-links-copy)';
 
   function mountLinks() {
     const links = document.querySelector(LINKS);
-    const primary = document.querySelector('[data-layout-item="navbar-primary"]');
+    const tabs = document.querySelector('[data-layout-item="tabs"]');
     const old = document.querySelector('.fd-links-copy');
-    if (!links || !primary) return old && old.remove();
+    if (!links || !tabs) return old && old.remove();
     const hrefs = [...links.querySelectorAll('a')].map((a) => a.href).join(' ');
-    if (old && old.dataset.hrefs === hrefs && old.nextElementSibling === primary) return;
+    if (old && old.dataset.hrefs === hrefs && old.previousElementSibling === tabs.parentElement) return;
     if (old) old.remove();
     const copy = document.createElement('nav');
     copy.className = 'fd-links-copy';
@@ -52,7 +82,7 @@
       if (a.rel) link.rel = a.rel;
       copy.append(link);
     }
-    primary.before(copy);
+    tabs.parentElement.after(copy);
   }
 
   // Kept on <html> because React owns the title element.
@@ -84,6 +114,7 @@
       settled = false;
     }
     mount();
+    mountSideFoot();
     mountLinks();
     mountPageLogo();
   }

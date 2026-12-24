@@ -45,7 +45,7 @@
 [data-layout-item="search-entry"]:has(+ .fda-btn){border-start-end-radius:0;border-end-end-radius:0}
 .fda-btn svg{flex:none;color:var(--text-brand-base)}
 .fda-btn[aria-busy="true"]{opacity:.6;cursor:progress}
-@media (max-width:1023px){.fda-btn{width:32px;padding:0;justify-content:center;background:transparent;box-shadow:none;border-radius:8px}.fda-btn span{display:none}[data-layout-item="search-entry"]:has(+ .fda-btn){border-radius:8px}}`;
+@media (width < 63.875rem){.fda-btn{width:32px;padding:0;justify-content:center;background:transparent;box-shadow:none;border-radius:8px}.fda-btn span{display:none}[data-layout-item="search-entry"]:has(+ .fda-btn){border-radius:8px}}`;
   document.head.appendChild(style);
 
   let config;
@@ -77,16 +77,58 @@
   // The props that follow the page: its language and its light or dark theme.
   function pageProps() {
     const text = TEXT[lang()];
+    const dark = document.documentElement.classList.contains('dark');
     return {
       footerDisclaimer: text.disclaimer,
       suggestedQuestions: text.questions.map((q, i) => ({ id: 'docs-' + i, text: q })),
       i18n: { locale: lang() === 'en' ? 'en-US' : 'zh-CN' },
       theme: {
-        primaryColor: '#6161C7',
+        primaryColor: dark ? '#8181D5' : '#6161C7',
         borderRadius: '12px',
-        colorScheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+        colorScheme: dark ? 'dark' : 'light',
       },
     };
+  }
+
+  // Docked to the side, the panel narrows the page but not the window, so every
+  // width breakpoint would still answer for the full window. Shift them all by the
+  // panel's width: "width >= 1022px" becomes "width >= 1022px + panel". This covers
+  // the theme's stylesheets and ours alike, and closing the panel restores them.
+  const breakpoints = new WeakMap(); // media rule -> its original condition
+  let inset = 0;
+  function shiftBreakpoints(rules) {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule) {
+        if (!breakpoints.has(rule)) breakpoints.set(rule, rule.media.mediaText);
+        const original = breakpoints.get(rule);
+        const next = inset
+          ? original.replace(/\([^()]*width[^()]*\)/g, (f) => f.replace(/[\d.]+(?:px|r?em)/g, (len) => `calc(${len} + ${inset}px)`))
+          : original;
+        if (/width/.test(original) && rule.media.mediaText !== next) rule.media.mediaText = next;
+      }
+      if (rule.cssRules) shiftBreakpoints(rule.cssRules);
+    }
+  }
+  function followPanel(page) {
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      for (const sheet of document.styleSheets) {
+        // The panel's own styles do follow the window.
+        if (sheet.ownerNode && sheet.ownerNode.textContent.includes('.fc-chat-')) continue;
+        try { shiftBreakpoints(sheet.cssRules); } catch { /* another origin's sheet, such as a browser extension's */ }
+      }
+    };
+    const schedule = () => { frame = frame || requestAnimationFrame(apply); };
+    // The inline margin is the final value; the computed one moves during the slide.
+    // On phones the panel covers the whole page and the margin is 100vw: no shift.
+    new MutationObserver(() => {
+      const margin = page.style.marginRight;
+      const next = margin.endsWith('px') ? Math.round(parseFloat(margin)) : 0;
+      if (next !== inset) { inset = next; schedule(); }
+    }).observe(page, { attributes: true, attributeFilter: ['style'] });
+    // Navigation can bring in new stylesheets while the panel is open.
+    new MutationObserver(() => { if (inset) schedule(); }).observe(document.head, { childList: true });
   }
 
   // The SDK is a UMD build that expects React and React DOM as globals and reads
@@ -103,14 +145,16 @@
         if (!window.React) await loadScript(base + 'react.production.min.js');
         if (!window.ReactDOM) await loadScript(base + 'react-dom.production.min.js');
         if (!window.FlashcatAI) await loadScript(base + 'ai-assistant.umd.cjs');
+        // The header's parent is the flex column that holds the whole page; giving
+        // it a right margin makes room for the panel instead of covering the page.
+        const page = (document.querySelector('[data-layout-item="header"]') || document.body).parentElement;
+        followPanel(page);
         launcher = window.FlashcatAI.init({
           config: { baseUrl: config.baseUrl, appKey: config.appKey, appName: 'support', incognito: true },
           floating: true,
           hideTrigger: true,
           allowFullscreen: false,
-          // The header's parent is the flex column that holds the whole page; giving
-          // it a right margin makes room for the panel instead of covering the page.
-          embeddedPushTarget: (document.querySelector('[data-layout-item="header"]') || document.body).parentElement,
+          embeddedPushTarget: page,
           onVisibilityChange: (v) => { visible = v; },
           ...pageProps(),
         });

@@ -187,6 +187,8 @@ The blog's Vale rules ([flashduty-website#253](https://github.com/flashcatcloud/
 - Prefer Mintlify components where they fit: `<Steps>`, `<Tabs>`, `<Note>`, `<Callout icon="lightbulb">` (tips), `<Warning>`, `<Frame>`, `<CodeGroup>`, `<Accordion>`. See `.agents/skills/polish-document/components.md`.
 - Theme v2 has no `<Tip>` or `<CardGroup>`, and HTML `<details>` renders nothing. Use `<Callout icon="lightbulb">`, `<Columns cols={2}>`, and `<Accordion title="...">`.
 - Icons use [Lucide](https://lucide.dev/icons) names (`docs.json` sets `icons.library` to `lucide`). Lucide has no brand logos, so brands point at an SVG in `icons/` (for example `icon="/icons/slack.svg"`).
+- For yes / no / partial in tables, write `✅`, `❌` and `⚠` (U+26A0 without the variation selector, or Safari shows the yellow emoji). `style.css` draws them as Lucide icons through a small font, so do not use an `<Icon>` or another symbol for this. Code blocks keep the plain characters.
+- Write breakpoints as plain `@media (width …)` rules. When Ask AI is docked to the side, `fd-ask.js` shifts every width breakpoint on the page, the theme's included, by the panel's width.
 
 **Adding an integration page**
 
@@ -196,21 +198,25 @@ The blog's Vale rules ([flashduty-website#253](https://github.com/flashcatcloud/
 
 ### Visual design
 
-The docs follow the look of [flashduty.com](https://www.flashduty.com): Mintlify theme v2 with the `sequoia` theme, adjusted in `style.css`. When a visual question isn't answered here, match the website.
+The docs follow the look of [flashduty.com](https://www.flashduty.com): Mintlify theme v2 with the `sequoia` theme, adjusted in `style.css`. Space and background separate areas, not lines. When a visual question isn't answered here, match the website.
 
 | Element | Rule |
 | --- | --- |
 | Primary color | `#6161C7` in light mode. In dark mode, `#8181D5` for fills and `#9E9FFD` for text |
 | Where primary is used | Links, and the current item in the sidebar, the table of contents, and `<Tabs>`. Header tabs, cards, and code block tabs stay neutral; the start button is black (white in dark mode) |
 | Sidebar | Group titles are strong and medium weight, pages are secondary gray, and the current page is primary. The fold arrow of an open group shows on hover |
-| Header alignment | The first row is 48px high and the second 40px. The logo lines up with the sidebar icons, the language icon with the table of contents, and the theme icon with the start button's right edge |
-| Page background | `#FAFAFB` light, `#161618` dark. Lines are 8% black or 9% white |
+| Header | One 56px row from 1022px up: logo, tabs, pricing and demo links, search with Ask AI, start button. The current tab has a rounded gray background. Search and Ask AI share one pill, split by a thin line, at every width. Below 1022px the theme's two-row header and menu button stay |
+| Page background | `#FAFAFB` light, `#161618` dark |
+| Lines | 8% black or 9% white. Only under the header, above the footer, between home page sections, and inside tables, cards, and parameter lists. No vertical frame lines and no hatching |
+| Table of contents | Short dashes on the right, which open into the full list on hover or keyboard focus. Touch screens keep the full list |
+| Language and theme | At the foot of the sidebar. Pages without a sidebar and narrow screens keep them in the header |
+| Tables | Up to 5 columns, column widths follow the content. With 6 or more, columns share the width equally |
 | Corners | 8px by default, 12px for cards |
-| Cards | One surface above the page (`#FFFFFF` light, `#1C1C1F` dark), no shadow. `<Columns>` joins its cards into one box split by 1px lines, icon on the left. Linked cards show an arrow on hover. Empty cells in the last row are hatched, as they are in the integration grids |
+| Cards | One surface above the page (`#FFFFFF` light, `#1C1C1F` dark), no shadow. `<Columns>` joins its cards into one box split by 1px lines, icon on the left. Linked cards show an arrow on hover. |
 | Callouts | The icon and color show the type. The automatic title ("Note", "Warning") is hidden, and so is a `title` you pass, so put the key point in the text |
 | Code blocks | The header bar appears only when the block has a file name or tabs |
-| Fonts | Geist for all Latin text, set in `docs.json`. Chinese page titles and H2 use condensed Glow Sans SC; other Chinese text uses the system font |
-| Layout | 84rem maximum width, with hatched bands on both sides and above the footer. Horizontal lines stop at the page frame |
+| Fonts | Inter for all Latin text, set in `docs.json`. Chinese page titles (H1 and the home title) use condensed Glow Sans SC; all other Chinese text, H2 included, uses the system font. Bold is always weight 500, headings and `**strong**` included; do not use 600 or above |
+| Layout | 84rem maximum width, centered. The page header, the article, and the previous / next links share the same left and right edges |
 | Links in body text | Primary color, 60% opacity on hover, and an arrow icon that `style.css` adds. Don't type an arrow after a link |
 | Logos | On a white tile, in both light and dark mode |
 
@@ -219,7 +225,7 @@ When you change styles:
 - Use the CSS variables (`--text-main-*`, `--text-brand-base`, `--surface-*`, `--stroke-*`) instead of fixed colors, so dark mode follows.
 - Select elements by `data-layout-item` or `data-component-item`. Mintlify's class names change between releases.
 - Mintlify's own `!important` utilities sit in a CSS layer and win over `!important` in `style.css`. If a background color won't apply, paint it with `background-image`.
-- The first three header tabs share the sidebar's width so that the edge of On-call meets the sidebar line. After renaming or reordering them, update `--fd-tab-1` and `--fd-tab-2` for both languages.
+- After adding or renaming a header tab, check the header at 1022px in English, where it has the least room.
 - Mintlify re-renders the header on navigation. Scripts that add elements (`fd-nav.js`, `fd-ask.js`) must put them back and must not add them twice.
 - Don't write inline styles or per-page CSS in `.mdx` files. The exceptions are the home page (`home.css`) and the logo URL on integration tiles.
 - Check the result in zh and en, light and dark mode, and at phone width.
