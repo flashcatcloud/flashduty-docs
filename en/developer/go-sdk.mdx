@@ -86,7 +86,7 @@ Methods that return data give three values (as `client.Incidents.List` above doe
 | `*Response` | `*flashduty.Response` | Wraps `*http.Response` and carries envelope metadata such as `RequestID` and pagination |
 | `error` | `error` | `*ErrorResponse` on failure, `*RateLimitError` on 429 |
 
-Actions with no data payload return only two values, `(*Response, error)`, for example `client.Incidents.Ack`, `client.RuleFolders.WriteMove`, and `client.Applications.WriteDelete`; methods with no request body take only `ctx`, for example `client.RuleFolders.ReadList(ctx)` and `client.Knowledge.PackReadGet(ctx)`.
+Actions with no data payload return only two values, `(*Response, error)`, for example `client.Incidents.Ack`, `client.RuleFolders.WriteMove`, and `client.Applications.WriteDelete`; methods with no request body take only `ctx`, for example `client.Account.Info(ctx)` and `client.Knowledge.PackReadGet(ctx)` (the compatibility alias `client.RuleFolders.List(ctx)` also takes no request body).
 
 <Callout icon="lightbulb">
 `app_key` is used for authentication, and the SDK injects it as a query parameter on every request automatically. Create one in the Flashduty console under **Personal center → APP Key**. See [Personal settings](/en/on-call/configuration/personal-settings#app-key). You can also authenticate with an OAuth access token instead: build the client with `NewClientWithAccessToken` (see [Create a client](#create-a-client)).
@@ -94,7 +94,7 @@ Actions with no data payload return only two values, `(*Response, error)`, for e
 
 ## Create a client
 
-`NewClient` takes an `app_key` plus zero or more `Option`s. An empty `app_key` returns an error directly. The default Base URL is `https://api.flashcat.cloud`, the default HTTP timeout is 30 seconds, and the default User-Agent is `go-flashduty`. File uploads use that timeout differently: it caps how long an upload may go without progress, not how long it may take in total (see `WithTimeout` below).
+`NewClient` takes an `app_key` plus zero or more `Option`s. An empty `app_key` returns an error directly. The default Base URL is `https://api.flashcat.cloud`, the default HTTP timeout is 30 seconds, and the default User-Agent is `go-flashduty`. File uploads, file downloads (`Artifacts.Download`), and session exports (`Sessions.Export`) use that timeout differently: it caps how long the operation may go without progress, not how long it may take in total (see `WithTimeout` below).
 
 ```go
 client, err := flashduty.NewClient("YOUR_APP_KEY",
@@ -112,7 +112,7 @@ client, err := flashduty.NewClient("YOUR_APP_KEY",
 | Option | Description |
 |--------|------|
 | `WithBaseURL(raw string)` | Override the API base URL (default `https://api.flashcat.cloud`). Use it to point at your own gateway for private deployments; the address may carry a path prefix (with `https://gateway.example.com/api`, requests go to `/api/<endpoint>`, with or without a trailing `/`); an invalid URL errors at the `NewClient` stage |
-| `WithTimeout(d time.Duration)` | Set the overall timeout of the underlying HTTP client (30 seconds by default). File uploads (`Sessions.UploadAttachment`, `Skills.WriteUpload`, `AlertEnrichment.MappingDataWriteUpload`) treat it as a **no-progress limit** instead: the upload fails once `d` passes with no data read, or once its body is sent and no response arrives within `d`. Total upload time is unbounded. Pass `0` for no limit |
+| `WithTimeout(d time.Duration)` | Set the overall timeout of the underlying HTTP client (30 seconds by default). File uploads (`Sessions.UploadAttachment`, `Skills.WriteUpload`, `AlertEnrichment.MappingDataWriteUpload`), file downloads (`Artifacts.Download`), and session exports (`Sessions.Export`) treat it as a **no-progress limit** instead: the call fails once `d` passes with no data transferred, or once a request is sent and no response arrives within `d`. Total duration is unbounded. Pass `0` for no limit, or set a `ctx` deadline when you need a hard cap on an export or download |
 | `WithUserAgent(ua string)` | Set the `User-Agent` header carried on every request |
 | `WithHTTPClient(hc *http.Client)` | Replace the underlying `*http.Client`; ignored when `nil` |
 | `WithTransport(rt http.RoundTripper)` | Set a custom `http.RoundTripper`, the idiomatic hook for middleware such as retry, caching, tracing, and rate limiting; ignored when `nil` |
@@ -138,7 +138,7 @@ Access tokens are issued by the Flashduty OAuth authorization server, whose addr
 
 ## Services and methods
 
-Endpoints are grouped by service and hang off the client: the call convention is `client.<Service>.<Method>(ctx, req)`, returning `(*T, *Response, error)`; actions with no data payload return `(*Response, error)`; methods with no request body take only `ctx`. For example, `client.Incidents.List(ctx, req)`, `client.Incidents.Ack(ctx, req)`, and `client.RuleFolders.ReadList(ctx)`.
+Endpoints are grouped by service and hang off the client: the call convention is `client.<Service>.<Method>(ctx, req)`, returning `(*T, *Response, error)`; actions with no data payload return `(*Response, error)`; methods with no request body take only `ctx`. For example, `client.Incidents.List(ctx, req)`, `client.Incidents.Ack(ctx, req)`, and `client.Account.Info(ctx)`.
 
 | Service field | Description |
 |----------|------|
@@ -160,7 +160,7 @@ Endpoints are grouped by service and hang off the client: the call convention is
 | `client.DataSources` | Data sources |
 | `client.Dashboards` | Dashboards; panel preview and run, panel query resolution (`QueryReadResolve`), variable resolution, plus dashboard read/write, move/restore, and revision history |
 | `client.Integrations` | Integrations |
-| `client.ImIntegrations` | IM integrations |
+| `client.ImIntegrations` | IM integrations; includes four hand-written `*SelfChatList` chat/channel discovery methods (see [IM self-chat lists](#im-self-chat-lists) below) |
 | `client.DedicatedIntegrations` | Dedicated integrations (owned by one channel, `/channel/integration/*`) |
 | `client.NotificationTemplates` | Notification templates |
 | `client.Changes` | Changes; `Info` / `List` / `Create` / `Update` (`POST /change/info`, `/change/list`, `/change/create`, `/change/update`) — see [Change records](#change-records) for the write semantics |
@@ -190,10 +190,21 @@ Endpoints are grouped by service and hang off the client: the call convention is
 | `client.Sourcemaps` | RUM sourcemaps |
 
 <Note>
-Service field names and method names match the generated code; for exactly which methods each service has and their request and response types, rely on `services_gen.go` and the per-service files. Endpoint-level parameters, limits, permissions, and error codes live in the [Open API reference](/en/openapi/introduction). The session write and event stream methods aren't covered by the Open API reference; they're documented under AI SRE sessions below.
+Service field names and method names match the generated code; for exactly which methods each service has and their request and response types, rely on `services_gen.go` and the per-service files. Endpoint-level parameters, limits, permissions, and error codes live in the [Open API reference](/en/openapi/introduction). The session write and event stream methods, the four `*SelfChatList` methods on `ImIntegrations`, and `Automations.TriggerWriteFire` are hand-written and aren't covered by the Open API reference; see the subsections below.
 </Note>
 
 The subsections below cover what the SDK itself adds: which service field to use, which Go types to pass, and the behavior the caller has to handle. Request fields, limits, and permissions live on each endpoint's API reference page.
+
+### IM self-chat lists
+
+Beyond generated endpoints, `client.ImIntegrations` carries four hand-written chat and channel discovery methods (excluded from the Open API reference, authenticated with `app_key`) for finding the chat or channel IDs where an IM bot is installed when building escalation rules:
+
+- `DingtalkSelfChatList` (`POST /datasource/dingtalk/self-chat/list`): lists DingTalk group chats where the bot is installed, taking `*DingtalkSelfChatListRequest` and returning `*DingtalkSelfChatListResponse`.
+- `FeishuSelfChatList` (`POST /datasource/feishu/self-chat/list`): lists Feishu (Lark) chats the bot belongs to, taking `*FeishuSelfChatListRequest` and returning `*FeishuSelfChatListResponse`.
+- `SlackSelfChatList` (`POST /datasource/slack/self-chat/list`): lists Slack channels visible to the integration, taking `*SlackSelfChatListRequest` (optional `ForceRefresh` bypasses the server cache) and returning `*SlackSelfChatListResponse`.
+- `TeamsSelfChatList` (`POST /datasource/teams/self-chat/list`): lists Microsoft Teams channels linked to the integration, taking `*TeamsSelfChatListRequest` (optional `TeamID` filters by team, `ForceRefresh` bypasses the cache) and returning `*TeamsSelfChatListResponse`.
+
+All four requests require `DataSourceID` (the IM integration ID) to be positive, otherwise the SDK errors locally.
 
 ### Public and dedicated integrations
 
@@ -234,10 +245,11 @@ For configuring a custom domain and when it takes effect, see [Configure status 
 
 ### AI SRE artifacts
 
-`client.Artifacts` covers the 11 operations under `/safari/artifact/*`: gallery reads `ReadGet`, `ReadList`, `ReadGetFileState`; files `ReadSign`, `Download`; writes `WritePublish`, `WriteUpdate`, `WriteDelete`; public sharing `WriteShareEnable`, `WriteShareRevoke`, `WriteShareSync`.
+`client.Artifacts` covers the 12 operations under `/safari/artifact/*`: gallery reads `ReadGet`, `ReadList`, `ReadGetFileState`; files `ReadSign`, `Download`; writes `WritePublish`, `WriteUpdate`, `WriteDelete`; public sharing `WriteShareEnable`, `WriteShareRevoke`, `WriteShareSync`, and `WriteShareUpdatePolicy`.
 
 - `ReadSign` returns signed URLs; the `t` query parameter of `download_url` is the download token. `Download(ctx, token)` fetches the file bytes with that token and returns an `io.ReadCloser` the caller must close. The body is a file of any content type and size, never decoded or buffered, and the file name is in the `Content-Disposition` response header.
 - `Download` bounds the timeout by inactivity, not by the whole transfer; set a `ctx` deadline when you need a hard cap. Non-2xx responses return a typed error, like JSON calls.
+- Public sharing supports policy configuration and updates: `WriteShareEnable` and `WriteShareUpdatePolicy` (`POST /safari/artifact/gallery/share/update-policy`) control auto-sync, expiration, and password protection via `ShareAutoSync`, `ShareExpiresAt`, `SharePassword`, and `SharePasswordEnabled` on `PublishedArtifactItem` and `ArtifactShareState`. `WriteShareUpdatePolicy` updates an active public share's policy without changing its link or content: `AutoSync` (`*bool`), `ExpiresInSec` (`*int64`; `0` clears expiration to permanent, nil keeps the stored expiry), `PasswordAction` (`keep`, `set`, or `clear`), and `Password` (required when `set`, 4–32 characters).
 - A public-share snapshot can go stale: when `share_enabled` is true and `share_file_id` differs from `file_id`, call `WriteShareSync` to refresh the snapshot with the latest content.
 - Exported types: `PublishedArtifactItem`, `ArtifactShareState`, `SignedURLs`, and the various `Artifact*Request` / `Artifact*Response` structs.
 - The artifact list pages with its own `Page` / `Limit`, see [Pagination](#pagination); for visibility, signed-URL lifetime, and sharing rules, see [List artifacts](/en/api-reference/ai-sre/artifacts/artifact-read-list) and [Download or preview a file](/en/api-reference/ai-sre/artifacts/artifact-read-stream).
@@ -252,10 +264,12 @@ For configuring a custom domain and when it takes effect, see [Configure status 
 
 The war room creation trigger's fields behave differently on the two request types:
 
-- On the create request they are plain values: `AutomationRuleCreateRequest.WarRoomTriggerEnabled` (`bool`), `WarRoomChannelIDs` (`[]int64`), `WarRoomSeverities` (`[]string`). On the update request all three are pointers (`*bool` / `*[]int64` / `*[]string`): nil leaves the field unchanged, a non-nil value is sent.
-- The server creates the trigger when it is given one: `WarRoomTriggerEnabled` is true, or `WarRoomChannelIDs` is non-empty. In that case both the channel list and the severity list (`Critical` / `Warning` / `Info`) must be non-empty, and a missing one is rejected as an invalid parameter; severities alone do not create a trigger.
-- Passing an empty slice on update is the same as omitting it: the server treats an empty list as not provided and keeps the stored value, so filters can only be replaced wholesale with non-empty lists — an empty array does not clear them.
-- On the way back, `AutomationRuleItem.WarRoomTriggerEnabled` always has a value (false when there is no such trigger), while `WarRoomTriggerID`, `WarRoomChannelIDs`, and `WarRoomSeverities` are empty (`""` / empty slices).
+- On the create request they are plain values: `AutomationRuleCreateRequest.WarRoomTriggerEnabled` (`bool`), `WarRoomChannelIDs` (`[]int64`), and `WarRoomFilters` (`[][]AutomationIncidentFilterCondition`, matching `OncallIncidentFilters`: outer groups are OR'ed, inner conditions are AND'ed). On the update request all three are pointers (`*bool` / `*[]int64` / `*[][]AutomationIncidentFilterCondition`): nil leaves the field unchanged, while a non-nil value is sent.
+- Trigger creation on create: when `WarRoomTriggerEnabled` is true or `WarRoomChannelIDs` is non-empty, the trigger is created and `WarRoomChannelIDs` must be non-empty. `WarRoomFilters` is optional — empty, `null`, or omitted matches every incident in `WarRoomChannelIDs` (a group with no condition returns `InvalidParameter`).
+- Clearing filters on update: in `AutomationRuleUpdateRequest.WarRoomFilters` (and `OncallIncidentFilters`), `nil` leaves the stored conditions unchanged, while a pointer to an empty slice (`&[][]AutomationIncidentFilterCondition{}`) serializes as `[]` and clears the filters so every incident in the channels matches.
+- On the way back, `AutomationRuleItem.WarRoomTriggerEnabled` always has a value (false when there is no such trigger), while `WarRoomTriggerID`, `WarRoomChannelIDs`, and `WarRoomFilters` are empty (`""` / empty slices).
+
+To fire an HTTP POST trigger directly, use the hand-written method `client.Automations.TriggerWriteFire(ctx, triggerID, token, req)` (`POST /safari/automation/triggers/{trigger_id}/fire`, excluded from the Open API reference): it does **not** use the client's `app_key`, authenticating instead with the trigger's one-time bearer `token` in `Authorization: Bearer <token>`. Pass `*AutomationFireAPITriggerRequest` (optional `Text`) to get `*AutomationFireAPITriggerResponse` (`Type`, `SessionID`, and `SessionURL`).
 
 For what the fields mean and when the trigger fires, see [Automations · War room created](/en/ai-sre/automations#war-room-created); for the request validation, see [Create Automation rule](/en/api-reference/ai-sre/automations/automation-rule-write-create).
 
@@ -263,7 +277,7 @@ For what the fields mean and when the trigger fires, see [Automations · War roo
 
 `client.RuleFolders` covers the six operations under `/monit/folder/*`.
 
-- `ReadList` (`POST /monit/folder/list`) and `ReadHealth` (`POST /monit/folder/health`) take no request body: the first returns a flat `[]FolderItem` that you rebuild into a tree in the client from `ParentID` / `ParentPath` (dashboards and alert rules share that same tree); the second returns a `FolderHealthOutput`, whose `FolderHealthItem.HasIssue` marks a folder that — or whose visible descendant — has active alerts or rule runtime issues.
+- `ReadList(ctx, req)` (`POST /monit/folder/list`) and `ReadHealth(ctx, req)` (`POST /monit/folder/health`) both take `*FolderScopeRequest` (`Scope` accepts `mine` or `all`; pass `nil` for the default scope; the compatibility alias `List(ctx)` is equivalent to `ReadList(ctx, nil)`). `ReadList` returns a flat `*[]FolderListItem` (each item carries `Writable` alongside `ParentID` / `ParentPath`, so you can rebuild the tree on the client — dashboards and alert rules share that same tree); `ReadHealth` returns `FolderHealthOutput`, whose `FolderHealthItem.HasIssue` marks a folder that — or whose visible descendant — has active alerts or rule runtime issues.
 - On the write side `WriteCreate` (`/monit/folder/create`) and `WriteUpdate` (`/monit/folder/update`) return the `FolderItem`, while `WriteMove` (`/monit/folder/move`) and `WriteDelete` (`/monit/folder/delete`) return only a `*Response`.
 - Further exported types are `FolderCreateRequest`, `FolderUpdateRequest`, `FolderMoveRequest`, and `FolderDeleteRequest`.
 - For the name constraint, the replacement semantics of an update, and the `FolderNotEmpty` error, see [Update monitor folder](/en/api-reference/monitors/rule-folders/monit-folder-write-update) and [Delete monitor folder](/en/api-reference/monitors/rule-folders/monit-folder-write-delete).
@@ -592,10 +606,12 @@ Every other field is optional:
 - `Steering`: marks this message as sent while a turn was already running. With `true`, that running turn takes the message in at its next step and answers it, so the answer comes from that turn's event stream rather than only from this message's own invocation; with no turn running the field is ignored and the message is queued as usual.
 - `EnvironmentKind`: the execution environment, `cloud` or `byoc`; `EnvironmentID` picks a specific environment of that kind.
 - `TeamID`: binds a new session to a team, 0 for account scope.
+- `Model`: the model for the session — `lite`, `pro`, or `max` (see `Sessions.ModelReadGet` / `Sessions.ModelWriteUpdate` for available models and current settings). Left empty on `WriteCreate`, the first turn uses the caller's own model (`ModelSettings.MyModel`); on `WriteMessage`, setting `Model` switches the session's model from that turn on, while leaving it empty keeps the current model (same default for a new session). Models the deployment does not offer are rejected.
+- `Mode`: `classic` (default) or `mate`. A Mate answers from what it can read and runs investigations as tasks, each a session of its own (readable via `SessionGetResponse.Workers`). Fixed at session creation; when `Mode` is passed to `WriteMessage` on an existing session, it must match the mode that session was opened with.
 
 `WriteMessage` returns as soon as the server has durably queued the turn (HTTP 202), and the response holds only `SessionID`, `InvocationID`, `RootInvocationID`, and the granted `DeliveryMode`. The turn runs asynchronously, so **replies are not in that response**; read them from the session event stream (see Session event stream below).
 
-An attachment must belong to an existing session. To upload before the first message, create an empty session first with `WriteCreate` (`POST /safari/session/create`): `AppName` is required, `EntryKind` is `web`, `im`, `api`, or `automation`, and `TeamID` is immutable once the session exists.
+An attachment must belong to an existing session. To upload before the first message, create an empty session first with `WriteCreate` (`POST /safari/session/create`): `AppName` is required, `EntryKind` is `web`, `im`, `api`, or `automation`, `TeamID` and `Mode` (`classic` or `mate`) are immutable once the session exists, and `Model` (`lite`, `pro`, or `max`) is optional.
 
 `UploadAttachment` (`POST /safari/attachment/upload`) stores a file under a session. `SessionID`, `File`, and `Filename` on `SessionAttachmentUploadRequest` are all required, and one file can be at most 50 MB. `FilePart()` on the returned `SessionAttachment` turns it into a `SessionMessagePart` for the next message's `Parts`:
 
@@ -664,7 +680,7 @@ for {
 
 `client.Sessions.Export` exports the full event transcript of an AI SRE session, returning an `io.ReadCloser` (an NDJSON stream, `application/x-ndjson`) rather than a JSON envelope. The first line is always a `session_meta` envelope, and each later line is a session event. When `req.IncludeSubagents` is true, each `subagent_dispatch` line is followed by the subagent's full event stream.
 
-Because the response body can be large, read it line by line and write directly to a file — do **not** buffer the whole transcript into memory. The returned `io.ReadCloser` is the live HTTP response body, held by the caller and which you **must** `Close` (a `defer` close is correct). `Export` uses the client's `*http.Client`, so its overall timeout (30 seconds by default) also bounds reading the body; raise it with `WithTimeout` for a large transcript, or pass a client without a timeout through `WithHTTPClient`. `Subscribe` is not bound by that timeout. Pair it with `NewExportScanner` to scan line by line and `DecodeExportLine` to decode a line into an `ExportLine`:
+Because the response body can be large, read it line by line and write directly to a file — do **not** buffer the whole transcript into memory. The returned `io.ReadCloser` is the live HTTP response body, held by the caller and which you **must** `Close` (a `defer` close is correct). `Export` applies the client's timeout (`WithTimeout`, 30 seconds by default) as a **no-progress inactivity limit** rather than a total duration cap: waiting for response headers and each interval between `Read` calls may not exceed that duration, so an active stream is never cut off (stalling returns an error wrapping `context.DeadlineExceeded`). When you need a hard cap on total export duration, set a `ctx` deadline (`context.WithTimeout`), or pass `WithTimeout(0)` to disable the inactivity limit. `Subscribe` is not bound by `WithTimeout` (it enforces a separate 45-second no-byte limit; see above). Pair it with `NewExportScanner` to scan line by line and `DecodeExportLine` to decode a line into an `ExportLine`:
 
 ```go
 rc, _, err := client.Sessions.Export(ctx, &flashduty.SessionExportRequest{

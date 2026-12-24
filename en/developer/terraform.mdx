@@ -1,6 +1,176 @@
 ---
 title: Terraform Provider
-description: "Manage Flashduty resources as code using Terraform for infrastructure as code"
-keywords: ["Terraform", "IaC", "Infrastructure as Code", "Provider"]
-url: https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs
+sidebarTitle: Terraform Provider
+description: "Manage Flashduty teams, channels, schedules, escalation rules, noise reduction rules, and alert routing as code with the official Flashduty Terraform Provider."
+keywords: ["Terraform", "IaC", "Infrastructure as Code", "Provider", "flashduty"]
 ---
+
+## Overview
+
+The Flashduty Terraform Provider (`flashcatcloud/flashduty`) lets you declaratively manage Flashduty teams, channels, schedules, escalation rules, noise-reduction rules, custom fields, alert routing, alert pipelines, notification templates, and incidents in HCL, and query existing configuration via data sources.
+
+The source is open-sourced at [flashcatcloud/terraform-provider-flashduty](https://github.com/flashcatcloud/terraform-provider-flashduty). For complete attribute schemas, see the [Terraform Registry documentation](https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs).
+
+<Columns cols={2}>
+  <Card title="Terraform Registry" icon="box" href="https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs">
+    Complete attribute schemas for every resource and data source.
+  </Card>
+  <Card title="Open API reference" icon="book" href="/en/openapi/introduction">
+    Underlying REST parameters, limits, and permissions.
+  </Card>
+</Columns>
+
+## Configuration and authentication
+
+Declare `flashcatcloud/flashduty` in `terraform.required_providers` (current version constraint `~> 0.1`), and supply an APP Key in the `provider "flashduty"` block or through environment variables.
+
+### Provider arguments
+
+| Argument | Type | Environment variable | Default | Description |
+| --- | --- | --- | --- | --- |
+| `app_key` | String (Sensitive) | `FLASHDUTY_APP_KEY` | - | Flashduty APP Key, created in the console under **Personal center → APP Key** (see [Personal settings](/en/on-call/configuration/personal-settings#app-key)). Either the argument or the environment variable must be non-empty. |
+| `base_url` | String | `FLASHDUTY_BASE_URL` | `https://api.flashcat.cloud` | Base URL for the Flashduty API. Set this to your gateway address for private deployments. |
+
+When both the provider argument and its environment variable are set, the `provider "flashduty"` block takes precedence.
+
+<Info>
+**Private deployment**: set `FLASHDUTY_BASE_URL` or pass `base_url` in `provider "flashduty"` to point at your private API gateway address; all resource definitions stay the same.
+</Info>
+
+## Quick start
+
+The example below configures the provider, creates a team and a channel with intelligent alert grouping enabled, and queries channels owned by that team:
+
+```hcl
+terraform {
+  required_providers {
+    flashduty = {
+      source  = "flashcatcloud/flashduty"
+      version = "~> 0.1"
+    }
+  }
+}
+
+provider "flashduty" {
+  # Prefer FLASHDUTY_APP_KEY over committing credentials to version control
+  # app_key = "your-app-key"
+}
+
+resource "flashduty_team" "sre" {
+  team_name   = "SRE Team"
+  description = "Site Reliability Engineering team"
+}
+
+resource "flashduty_channel" "prod_alerts" {
+  channel_name = "Production Alerts"
+  description  = "Production environment alerts"
+  team_id      = tonumber(flashduty_team.sre.id)
+
+  group = {
+    method            = "i"
+    time_window       = 10
+    i_score_threshold = 0.85
+    i_keys            = ["title", "description", "labels.service"]
+  }
+}
+
+data "flashduty_channels" "sre_channels" {
+  team_ids   = [tonumber(flashduty_team.sre.id)]
+  depends_on = [flashduty_channel.prod_alerts]
+}
+```
+
+Export your credential, initialize, and apply:
+
+```bash
+export FLASHDUTY_APP_KEY="your-app-key"
+terraform init
+terraform plan
+terraform apply
+```
+
+## Resources
+
+The provider includes 12 resources covering teams and member invitations, channels and schedules, alert processing and routing, and incidents:
+
+| Resource | Purpose | Required arguments | Key optional arguments |
+| --- | --- | --- | --- |
+| `flashduty_team` | Team | `team_name`, `description` | - |
+| `flashduty_member_invite` | Member invitation | `email` or `phone` (at least one; `member_name` is required when using `phone`) | `member_name`, `country_code` (default `CN`), `ref_id`, `role_ids` |
+| `flashduty_channel` | Channel | `channel_name`, `team_id` | `description`, `is_private`, `managing_team_ids` (max 3), `auto_resolve_mode` (`trigger` / `update`), `auto_resolve_timeout` (0–86400s), `disable_auto_close`, `disable_outlier_detection`, `group`, `flapping` |
+| `flashduty_schedule` | Schedule | `schedule_name`, `description`, `layers` | `team_id`, `status` (`0` = enabled), `notify` |
+| `flashduty_escalate_rule` | Escalation rule | `channel_id`, `rule_name`, `template_id`, `layers` | `description`, `priority` (default `1`), `aggr_window` (0–3600s), `filters`, `time_filters` |
+| `flashduty_silence_rule` | Silence rule | `channel_id`, `rule_name`, `description`, `filters` | `priority`, `is_directly_discard`, `time_filter` (single window), `time_filters` (recurring, mutually exclusive with `time_filter`) |
+| `flashduty_inhibit_rule` | Inhibit rule | `channel_id`, `rule_name`, `description`, `equals`, `source_filters`, `target_filters` | `priority`, `is_directly_discard` |
+| `flashduty_field` | Custom field | `field_name` (`^[a-zA-Z_][a-zA-Z0-9_]{0,39}$`), `display_name`, `field_type` (`text` / `single_select` / `multi_select` / `checkbox`), `value_type` (`string` / `bool`) | `description`, `options` (JSON array string), `default_value` (JSON string) |
+| `flashduty_route` | Shared integration routing | `integration_id` | `cases`, `sections`, `default` |
+| `flashduty_alert_pipeline` | Alert processing pipeline | `integration_id`, `rules` (`kind`, `settings` JSON string, `if`) | - |
+| `flashduty_template` | Notification template | `template_name` and all 13 channel templates (`dingtalk`, `dingtalk_app`, `feishu`, `feishu_app`, `wecom`, `wecom_app`, `slack`, `slack_app`, `telegram`, `teams_app`, `email`, `sms`, `zoom`) | `description`, `team_id` |
+| `flashduty_incident` | Incident | `title`, `incident_severity` (`Critical` / `Warning` / `Info`) | `channel_id`, `description`, `impact`, `root_cause`, `resolution` |
+
+<Note>
+Each shared alert integration has exactly one route configuration (`flashduty_route` uses upsert semantics). Define only one `flashduty_route` resource per `integration_id`.
+</Note>
+
+### Importing existing resources (`terraform import`)
+
+11 of the 12 resources support `terraform import`; `flashduty_route` does not support import.
+
+| Import ID format | Supported resources | Example |
+| --- | --- | --- |
+| `<id>` (object ID) | `flashduty_team`, `flashduty_member_invite`, `flashduty_channel`, `flashduty_schedule`, `flashduty_field`, `flashduty_incident`, `flashduty_template`, `flashduty_alert_pipeline` | `terraform import flashduty_channel.prod_alerts 6148622168454` |
+| `<channel_id>/<rule_id>` | `flashduty_escalate_rule`, `flashduty_silence_rule`, `flashduty_inhibit_rule` | `terraform import flashduty_escalate_rule.default 6148622168454/rule_id` |
+
+## Data sources
+
+The provider includes 13 data sources to look up or filter existing Flashduty configuration in HCL:
+
+| Data source | Purpose | Query / filter arguments |
+| --- | --- | --- |
+| `flashduty_team` | Look up one team | Optional `team_id`, `team_name`, `ref_id` (specify one) |
+| `flashduty_teams` | List teams | Optional `query` (search by name or description) |
+| `flashduty_channel` | Look up one channel | Required `channel_id` |
+| `flashduty_channels` | List channels | Optional `query` (search by name or description), `team_ids` (list of team IDs) |
+| `flashduty_member` | Look up one member | Required `member_id` |
+| `flashduty_members` | List members | Optional `query` (search by name, email, or phone) |
+| `flashduty_field` | Look up one custom field | Required `id` |
+| `flashduty_fields` | List all custom fields | None |
+| `flashduty_route` | Look up a shared integration's route | Required `integration_id` |
+| `flashduty_route_history` | Look up a shared integration's route history | Required `integration_id` |
+| `flashduty_template` | Look up one notification template | Required `template_id` |
+| `flashduty_templates` | List notification templates | Optional `query` (search by name), `team_ids` (list of team IDs) |
+| `flashduty_alert_pipeline` | Look up an integration's alert pipeline | Required `integration_id` |
+
+Example: look up a team by external reference ID and filter channels and notification templates by `team_ids`:
+
+```hcl
+data "flashduty_team" "sre" {
+  ref_id = "sre-team-ref"
+}
+
+data "flashduty_channels" "filtered" {
+  query    = "prod"
+  team_ids = [data.flashduty_team.sre.team_id]
+}
+
+data "flashduty_templates" "team_templates" {
+  team_ids = [data.flashduty_team.sre.team_id]
+}
+```
+
+## Related resources
+
+<Columns cols={2}>
+  <Card title="Terraform Registry docs" icon="box" href="https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs">
+    Full nested attribute schemas and more examples for every resource and data source.
+  </Card>
+  <Card title="GitHub repository" icon="rocket" href="https://github.com/flashcatcloud/terraform-provider-flashduty">
+    Source code, releases, and issue tracker.
+  </Card>
+  <Card title="Command-line tool" icon="terminal" href="/en/developer/cli">
+    CLI covering the full Flashduty Open API.
+  </Card>
+  <Card title="Go SDK" icon="code" href="/en/developer/go-sdk">
+    Official Go client library mapped 1:1 to the Open API.
+  </Card>
+</Columns>

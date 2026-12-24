@@ -1,6 +1,176 @@
 ---
 title: Terraform Provider
-description: "使用 Terraform 以代码方式管理 Flashduty 资源，实现基础设施即代码"
-keywords: ["Terraform", "IaC", "基础设施即代码", "Provider"]
-url: https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs
+sidebarTitle: Terraform Provider
+description: "使用 Flashduty 官方 Terraform Provider 以代码方式管理团队、协作空间、值班表、分派策略、静默与抑制策略及告警路由。"
+keywords: ["Terraform", "IaC", "基础设施即代码", "Provider", "flashduty"]
 ---
+
+## 概述
+
+Flashduty Terraform Provider（`flashcatcloud/flashduty`）让您通过 HCL 声明式地管理 Flashduty 的团队、协作空间、值班表、分派策略、降噪规则、自定义字段、告警路由、告警处理流水线、通知模板与故障，并支持查询已有资源状态。
+
+源码开源在 [flashcatcloud/terraform-provider-flashduty](https://github.com/flashcatcloud/terraform-provider-flashduty)，完整属性 Schema 见 [Terraform Registry 文档](https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs)。
+
+<Columns cols={2}>
+  <Card title="Terraform Registry" icon="box" href="https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs">
+    查看所有 Resource 与 Data Source 的完整属性说明。
+  </Card>
+  <Card title="Open API 参考" icon="book" href="/zh/openapi/introduction">
+    底层 REST 接口参数、限制与权限说明。
+  </Card>
+</Columns>
+
+## 配置与鉴权
+
+在 `terraform.required_providers` 中声明 `flashcatcloud/flashduty`（当前最新版本号约束为 `~> 0.1`），并通过 `provider "flashduty"` 或环境变量提供 APP Key。
+
+### Provider 参数
+
+| 参数 | 类型 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `app_key` | String（Sensitive） | `FLASHDUTY_APP_KEY` | - | Flashduty APP Key，在控制台 **个人中心 → APP Key** 创建（详见[个人设置](/zh/on-call/configuration/personal-settings#app-key)）。配置块与环境变量不能同时为空。 |
+| `base_url` | String | `FLASHDUTY_BASE_URL` | `https://api.flashcat.cloud` | Flashduty API 基础地址。私有化部署时将其设置为自有网关地址。 |
+
+同时设置配置块参数与环境变量时，以 `provider "flashduty"` 配置块中的值为准。
+
+<Info>
+**私有化部署**：设置 `FLASHDUTY_BASE_URL` 环境变量或在 `provider "flashduty"` 中指定 `base_url` 为您的私有化 API 地址，其余资源配置不变。
+</Info>
+
+## 快速开始
+
+以下示例声明 Provider、创建一个团队与一个启用智能告警聚合的协作空间，并按名称查询该团队：
+
+```hcl
+terraform {
+  required_providers {
+    flashduty = {
+      source  = "flashcatcloud/flashduty"
+      version = "~> 0.1"
+    }
+  }
+}
+
+provider "flashduty" {
+  # 建议通过环境变量 FLASHDUTY_APP_KEY 传入，避免明文写入代码仓库
+  # app_key = "your-app-key"
+}
+
+resource "flashduty_team" "sre" {
+  team_name   = "SRE Team"
+  description = "Site Reliability Engineering team"
+}
+
+resource "flashduty_channel" "prod_alerts" {
+  channel_name = "Production Alerts"
+  description  = "Production environment alerts"
+  team_id      = tonumber(flashduty_team.sre.id)
+
+  group = {
+    method            = "i"
+    time_window       = 10
+    i_score_threshold = 0.85
+    i_keys            = ["title", "description", "labels.service"]
+  }
+}
+
+data "flashduty_channels" "sre_channels" {
+  team_ids   = [tonumber(flashduty_team.sre.id)]
+  depends_on = [flashduty_channel.prod_alerts]
+}
+```
+
+设置凭证并执行初始化与应用：
+
+```bash
+export FLASHDUTY_APP_KEY="your-app-key"
+terraform init
+terraform plan
+terraform apply
+```
+
+## 资源（Resources）
+
+Provider 共提供 12 个 Resource，覆盖组织成员、协作空间与排班、告警处理与路由及故障管理：
+
+| Resource | 用途 | 必填参数 | 主要可选参数 |
+| --- | --- | --- | --- |
+| `flashduty_team` | 团队 | `team_name`、`description` | - |
+| `flashduty_member_invite` | 成员邀请 | `email` 或 `phone`（至少一项；填 `phone` 时 `member_name` 必填） | `member_name`、`country_code`（默认 `CN`）、`ref_id`、`role_ids` |
+| `flashduty_channel` | 协作空间 | `channel_name`、`team_id` | `description`、`is_private`、`managing_team_ids`（最多 3 个）、`auto_resolve_mode`（`trigger` / `update`）、`auto_resolve_timeout`（0–86400 秒）、`disable_auto_close`、`disable_outlier_detection`、`group`、`flapping` |
+| `flashduty_schedule` | 值班表 | `schedule_name`、`description`、`layers` | `team_id`、`status`（`0` 为启用）、`notify` |
+| `flashduty_escalate_rule` | 分派策略 | `channel_id`、`rule_name`、`template_id`、`layers` | `description`、`priority`（默认 `1`）、`aggr_window`（0–3600 秒）、`filters`、`time_filters` |
+| `flashduty_silence_rule` | 静默策略 | `channel_id`、`rule_name`、`description`、`filters` | `priority`、`is_directly_discard`、`time_filter`（单次时间段）、`time_filters`（周期时间段，与 `time_filter` 互斥） |
+| `flashduty_inhibit_rule` | 抑制策略 | `channel_id`、`rule_name`、`description`、`equals`、`source_filters`、`target_filters` | `priority`、`is_directly_discard` |
+| `flashduty_field` | 自定义字段 | `field_name`（`^[a-zA-Z_][a-zA-Z0-9_]{0,39}$`）、`display_name`、`field_type`（`text` / `single_select` / `multi_select` / `checkbox`）、`value_type`（`string` / `bool`） | `description`、`options`（JSON 数组字符串）、`default_value`（JSON 字符串） |
+| `flashduty_route` | 共享集成告警路由 | `integration_id` | `cases`、`sections`、`default` |
+| `flashduty_alert_pipeline` | 告警处理流水线 | `integration_id`、`rules`（含 `kind`、`settings` JSON 字符串与 `if`） | - |
+| `flashduty_template` | 通知模板 | `template_name` 及 13 个渠道模板内容（`dingtalk`、`dingtalk_app`、`feishu`、`feishu_app`、`wecom`、`wecom_app`、`slack`、`slack_app`、`telegram`、`teams_app`、`email`、`sms`、`zoom`） | `description`、`team_id` |
+| `flashduty_incident` | 故障 | `title`、`incident_severity`（`Critical` / `Warning` / `Info`） | `channel_id`、`description`、`impact`、`root_cause`、`resolution` |
+
+<Note>
+每个共享告警集成有且仅有一条路由配置（`flashduty_route` 采用 upsert 语义），请勿为同一个 `integration_id` 定义多个 `flashduty_route` 资源。
+</Note>
+
+### 导入已有资源（`terraform import`）
+
+12 个资源中有 11 个支持 `terraform import`；`flashduty_route` 不支持导入。
+
+| 导入 ID 格式 | 适用资源 | 示例命令 |
+| --- | --- | --- |
+| `<id>`（对象 ID） | `flashduty_team`、`flashduty_member_invite`、`flashduty_channel`、`flashduty_schedule`、`flashduty_field`、`flashduty_incident`、`flashduty_template`、`flashduty_alert_pipeline` | `terraform import flashduty_channel.prod_alerts 6148622168454` |
+| `<channel_id>/<rule_id>` | `flashduty_escalate_rule`、`flashduty_silence_rule`、`flashduty_inhibit_rule` | `terraform import flashduty_escalate_rule.default 6148622168454/rule_id` |
+
+## 数据源（Data Sources）
+
+Provider 共提供 13 个 Data Source，用于在 HCL 中引用或检索现有 Flashduty 配置：
+
+| Data Source | 用途 | 查询 / 过滤参数 |
+| --- | --- | --- |
+| `flashduty_team` | 查询单个团队 | 可选 `team_id`、`team_name`、`ref_id`（三选一） |
+| `flashduty_teams` | 列出团队 | 可选 `query`（按名称或描述检索） |
+| `flashduty_channel` | 查询单个协作空间 | 必填 `channel_id` |
+| `flashduty_channels` | 列出协作空间 | 可选 `query`（按名称或描述检索）、`team_ids`（团队 ID 列表） |
+| `flashduty_member` | 查询单个成员 | 必填 `member_id` |
+| `flashduty_members` | 列出成员 | 可选 `query`（按姓名、邮箱或手机号检索） |
+| `flashduty_field` | 查询单个自定义字段 | 必填 `id` |
+| `flashduty_fields` | 列出全部自定义字段 | 无参数 |
+| `flashduty_route` | 查询共享集成的路由配置 | 必填 `integration_id` |
+| `flashduty_route_history` | 查询共享集成的路由变更历史 | 必填 `integration_id` |
+| `flashduty_template` | 查询单个通知模板 | 必填 `template_id` |
+| `flashduty_templates` | 列出通知模板 | 可选 `query`（按名称检索）、`team_ids`（团队 ID 列表） |
+| `flashduty_alert_pipeline` | 查询集成的告警处理流水线 | 必填 `integration_id` |
+
+示例：按外部引用 ID 查询团队，并按名称与 `team_ids` 过滤协作空间与通知模板：
+
+```hcl
+data "flashduty_team" "sre" {
+  ref_id = "sre-team-ref"
+}
+
+data "flashduty_channels" "filtered" {
+  query    = "prod"
+  team_ids = [data.flashduty_team.sre.team_id]
+}
+
+data "flashduty_templates" "team_templates" {
+  team_ids = [data.flashduty_team.sre.team_id]
+}
+```
+
+## 相关资源
+
+<Columns cols={2}>
+  <Card title="Terraform Registry 文档" icon="box" href="https://registry.terraform.io/providers/flashcatcloud/flashduty/latest/docs">
+    各 Resource 与 Data Source 的完整嵌套属性 Schema 与更多示例。
+  </Card>
+  <Card title="GitHub 仓库" icon="rocket" href="https://github.com/flashcatcloud/terraform-provider-flashduty">
+    查看源码、Release 与问题反馈。
+  </Card>
+  <Card title="Flashduty CLI" icon="terminal" href="/zh/developer/cli">
+    覆盖全量开放 API 的命令行工具。
+  </Card>
+  <Card title="Go SDK" icon="code" href="/zh/developer/go-sdk">
+    与开放 API 1:1 对应的官方 Go 客户端库。
+  </Card>
+</Columns>
