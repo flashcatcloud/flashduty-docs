@@ -58,7 +58,7 @@
   // Kept on <html> because React owns the title element.
   function mountPageLogo() {
     const root = document.documentElement;
-    const img = document.querySelector('[data-layout-item="sidebar-item"][aria-current="page"] img[src^="https://"]');
+    const img = document.querySelector('[data-layout-item="sidebar-item"][aria-current="page"] img:is([src^="https://"], [src^="/_ext_c/"])');
     root.classList.toggle('fd-page-logo', !!img);
     if (img) root.style.setProperty('--fd-page-logo', `url("${img.src}")`);
   }

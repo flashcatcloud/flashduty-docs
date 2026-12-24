@@ -118,7 +118,7 @@ function convertCards(content) {
 }
 
 function convertCallouts(content) {
-  return content.replace(/<(Note|Tip|Warning|Info|Check)\b[^>]*>([\s\S]*?)<\/\1>/g, (_tag, _kind, body) => {
+  return content.replace(/<(Note|Tip|Warning|Info|Check|Callout)\b[^>]*>([\s\S]*?)<\/\1>/g, (_tag, _kind, body) => {
     const quote = blockquoteContent(body);
     return quote ? `\n\n${quote}\n\n` : '\n';
   });
@@ -318,9 +318,9 @@ function mdxToMarkdown(content, locale) {
       return '\n';
     })
     .replace(/<\/Card>/g, '\n')
-    .replace(/<(Note|Tip|Warning|Info|Check|Warning)\b[^>]*>/g, '\n\n> ')
-    .replace(/<\/(Note|Tip|Warning|Info|Check|Warning)>/g, '\n')
-    .replace(/<\/?(Steps|Tabs|AccordionGroup|CardGroup|CodeGroup|Frame)\b[^>]*>/g, '\n');
+    .replace(/<(Note|Tip|Warning|Info|Check|Callout)\b[^>]*>/g, '\n\n> ')
+    .replace(/<\/(Note|Tip|Warning|Info|Check|Callout)>/g, '\n')
+    .replace(/<\/?(Steps|Tabs|AccordionGroup|CardGroup|Columns|CodeGroup|Frame)\b[^>]*>/g, '\n');
 
   output = convertMarkdownTables(normalizeMarkdownIndentation(output))
     .replace(/<img\b([^>]*)>/g, (_tag, attrs) => {
