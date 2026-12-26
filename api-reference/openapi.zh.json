@@ -2742,6 +2742,14 @@
         "type": "object",
         "description": "产物库列表的过滤与分页参数。",
         "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "会话 ID；列出该会话发布的产物（用于会话详情卡片）。调用方需有权查看该会话，否则返回 `AccessDenied`。"
+          },
+          "share_token": {
+            "type": "string",
+            "description": "公开分享链接的分享 token；按该分享链接可见的产物列表返回。"
+          },
           "scope": {
             "type": "string",
             "enum": [
@@ -4466,10 +4474,23 @@
           "session_id": {
             "type": "string",
             "description": "本次运行启动的 AI SRE 会话 ID。规则在 IM 群聊中执行（`execution_place=im`）时省略。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "skipped"
+            ],
+            "description": "请求返回时的运行状态：`running`（已开始运行）或 `skipped`（目标拒绝了该次运行，见 `reason`）。"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`status` 为 `skipped` 时说明被跳过的原因；其他情况不返回。"
           }
         },
         "required": [
-          "run_id"
+          "run_id",
+          "status"
         ]
       },
       "AutomationTemplateItem": {
@@ -9471,6 +9492,10 @@
               "rebuilding",
               "expired"
             ]
+          },
+          "personal": {
+            "type": "boolean",
+            "description": "绑定到 BYOC 个人环境（某位成员自己的机器）时出现且为 `true`；其他情况不返回。"
           }
         },
         "required": [
@@ -13140,6 +13165,10 @@
             "format": "int64",
             "description": "匹配的故障数量，最多为 1,000。对于 `POST /incident/list-by-ids`，为实际找到的故障数。"
           },
+          "total_capped": {
+            "type": "boolean",
+            "description": "当结果数量超过搜索计数上限（150）时出现且为 `true`，此时 `total` 被截断为 150，只是下界。其他情况不返回该字段。"
+          },
           "has_next_page": {
             "type": "boolean",
             "description": "是否还有下一页。按 `p`/`limit` 或 `search_after_ctx` 分页时都如实反映，超过 `total` 的 1,000 上限后也一样。`POST /incident/list-by-ids` 恒为 `false`。"
@@ -13944,6 +13973,14 @@
               "format": "uint64"
             },
             "description": "要分配的角色 ID：内置的 `2`（Admin）、`6`（Responder）、`8`（Viewer），或 `POST /role/list` 中的自定义角色 ID。不传时默认为 Viewer（`8`）；不存在的 ID 返回 `400`。"
+          },
+          "team_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint64"
+            },
+            "description": "成员创建成功或接受邀请后要加入的团队；最多 20 个，且必须都存在并可由调用方编辑。省略表示邀请时不加入任何团队。"
           },
           "locale": {
             "type": "string",
@@ -14861,6 +14898,10 @@
             "type": "integer",
             "description": "匹配的变更总数。",
             "format": "int64"
+          },
+          "total_capped": {
+            "type": "boolean",
+            "description": "当结果数量超过搜索计数上限（150）时出现且为 `true`，此时 `total` 被截断为 150，只是下界。其他情况不返回该字段。"
           },
           "has_next_page": {
             "type": "boolean",
@@ -16508,6 +16549,21 @@
             "format": "int64",
             "description": "最近一次连接测试的时间，Unix 毫秒时间戳；从未测试时不返回。"
           },
+          "skill_update_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "从该连接器导入、且连接器最近一次发布内容已发生变化的技能数量（在测试或保存时观测到）。为 0 时不返回。"
+          },
+          "skill_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "连接器最近一次成功列出技能时发布的技能数量。由详情与列表接口返回；为 0 时不返回。"
+          },
+          "imported_skill_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "从该连接器导入且仍存在的技能数量。由详情与列表接口返回；为 0 时不返回。"
+          },
           "created_by": {
             "type": "integer",
             "description": "创建该服务器的成员 ID。",
@@ -17529,6 +17585,13 @@
         "type": "object",
         "description": "当前成员资料",
         "properties": {
+          "enabled_products": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "该账户已开通的产品列表（例如 `on-call`、`rum`、`monitors`），由部署的产品灰度配置决定。"
+          },
           "account_id": {
             "type": "integer",
             "format": "uint64",
@@ -17655,26 +17718,22 @@
         ]
       },
       "MemberInviteRequest": {
+        "type": "object",
         "description": "邀请成员请求",
-        "properties": {
-          "from": {
-            "description": "邀请来源。仅当账户已关闭成员邀请且值为 `api` 时生效：直接创建已激活成员并将邮箱/手机标记为已验证，不发送邀请；其他取值按正常邀请流程处理",
-            "type": "string"
-          },
-          "members": {
-            "description": "单次邀请的成员列表，至少 1 个。每个成员要么提供 `email`，要么同时提供 `member_name` 和 `phone`。单次请求最多 20 项，更多请分多次调用。",
-            "items": {
-              "$ref": "#/components/schemas/InviteMemberItem"
-            },
-            "maxItems": 20,
-            "minItems": 1,
-            "type": "array"
-          }
-        },
         "required": [
           "members"
         ],
-        "type": "object"
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InviteMemberItem"
+            },
+            "description": "单次邀请的成员列表，至少 1 个。每个成员要么提供 `email`，要么同时提供 `member_name` 和 `phone`。单次请求最多 20 项，更多请分多次调用。",
+            "minItems": 1,
+            "maxItems": 20
+          }
+        }
       },
       "MemberInviteResponse": {
         "type": "object",
@@ -17896,6 +17955,11 @@
         }
       },
       "MemberResetInfoRequest": {
+        "type": "object",
+        "description": "重置成员信息请求。外层字段用于定位成员，updates 用于传入要写入的新资料。",
+        "required": [
+          "updates"
+        ],
         "anyOf": [
           {
             "required": [
@@ -17923,46 +17987,37 @@
             ]
           }
         ],
-        "description": "重置成员信息请求。外层字段用于定位成员，updates 用于传入要写入的新资料。",
         "properties": {
-          "country_code": {
-            "description": "当 `phone` 不带 \"+\" 前缀时的解析地区提示 —— ISO 3166-1 alpha-2 地区代码（如 \"CN\"，未传时默认 \"CN\"）。此解析场景仍兼容 \"86\" 等数字电话区号。",
-            "type": "string"
-          },
-          "email": {
-            "description": "用于定位成员的邮箱地址。",
-            "type": "string"
-          },
-          "from": {
-            "description": "传 `api` 可将更新后的手机号或邮箱标记为已验证。仅在账户关闭成员邀请且被修改的成员不是调用者本人时生效，其他取值均被忽略。",
-            "type": "string"
-          },
           "member_id": {
-            "description": "用于定位成员的成员 ID。",
+            "type": "integer",
             "format": "uint64",
-            "type": "integer"
+            "description": "用于定位成员的成员 ID。"
           },
           "member_name": {
-            "description": "用于定位成员的成员名称。",
-            "type": "string"
+            "type": "string",
+            "description": "用于定位成员的成员名称。"
+          },
+          "email": {
+            "type": "string",
+            "description": "用于定位成员的邮箱地址。"
           },
           "phone": {
-            "description": "用于定位成员的手机号；如不是 E.164 格式，可同时传 country_code。",
-            "type": "string"
+            "type": "string",
+            "description": "用于定位成员的手机号；如不是 E.164 格式，可同时传 country_code。"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "当 `phone` 不带 \"+\" 前缀时的解析地区提示 —— ISO 3166-1 alpha-2 地区代码（如 \"CN\"，未传时默认 \"CN\"）。此解析场景仍兼容 \"86\" 等数字电话区号。"
           },
           "ref_id": {
-            "description": "用于定位成员的外部引用 ID。",
-            "type": "string"
+            "type": "string",
+            "description": "用于定位成员的外部引用 ID。"
           },
           "updates": {
             "$ref": "#/components/schemas/MemberResetInfoUpdates",
             "description": "要写入的成员资料新值，至少包含一个字段。"
           }
-        },
-        "required": [
-          "updates"
-        ],
-        "type": "object"
+        }
       },
       "MemberResetInfoUpdates": {
         "type": "object",
@@ -19125,6 +19180,25 @@
           "incident_card_hidden_fields": {
             "$ref": "#/components/schemas/IncidentCardHiddenFields",
             "description": "预览时按 IM 应用隐藏的故障卡片字段。"
+          },
+          "incident_card_inline_actions": {
+            "$ref": "#/components/schemas/IncidentCardInlineActionsInput",
+            "description": "预览时使用的故障卡片操作位置配置（按 IM 应用类型）。某个应用传 null 表示使用该 IM 应用的默认行为。"
+          },
+          "incident_card_closed_action_apps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "feishu_app",
+                "dingtalk_app",
+                "wecom_app",
+                "slack_app",
+                "teams_app",
+                "zoom_app"
+              ]
+            },
+            "description": "预览时关闭后仍保留自定义操作按钮的 IM 应用。支持：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`、`zoom_app`。省略时沿用模板已保存的值；空列表表示所有应用都隐藏该按钮。"
           },
           "incident_card_footers": {
             "oneOf": [
@@ -21892,6 +21966,10 @@
             "description": "为 `true` 时升序；默认 `false`（降序）。",
             "type": "boolean"
           },
+          "is_my_starred": {
+            "type": "boolean",
+            "description": "为 true 时只返回调用方加星标的应用。不能与 `is_my_team: true` 同时使用。"
+          },
           "is_my_team": {
             "description": "为 `true` 时只返回调用者所在团队拥有的应用；调用者不属于任何团队时返回空列表。",
             "type": "boolean"
@@ -21911,9 +21989,10 @@
             "type": "string"
           },
           "p": {
-            "description": "页码（从 1 开始），默认 1。",
+            "description": "页码，从 1 开始，默认 1，最大 100000（限制页码与每页条数的乘积以避免整数溢出）。",
             "minimum": 1,
-            "type": "integer"
+            "type": "integer",
+            "maximum": 100000
           },
           "query": {
             "description": "按应用名称做子串匹配（SQL `LIKE`，因此 `%` 和 `_` 会被当作通配符）。",
@@ -26440,6 +26519,17 @@
               "$ref": "#/components/schemas/PendingUserMessage"
             },
             "description": "已排队但尚未被智能体消费的用户消息，按执行顺序排列。始终返回数组；无排队消息时为空数组。"
+          },
+          "mode": {
+            "type": "string",
+            "description": "该会话是 Mate（路由）会话时为 `mate`；经典会话不返回该字段。"
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionWorker"
+            },
+            "description": "Mate 会话派发的子任务（按更新时间倒序），每个子任务本身也是一个会话。仅 Mate 会话返回。"
           }
         },
         "required": [
@@ -27210,6 +27300,10 @@
           "is_modified": {
             "type": "boolean",
             "description": "市场安装的技能被本地修改（例如上传了新压缩包）时为 true；市场自动更新会跳过它。"
+          },
+          "source_mcp_server_id": {
+            "type": "string",
+            "description": "该技能导入来源的 MCP 连接器 ID；其他来源的技能不返回该字段。连接器上的内容是否已变化通过 `update_available` 表示。"
           },
           "created": {
             "type": "boolean",
@@ -29443,14 +29537,19 @@
                 "dingtalk_app",
                 "wecom_app",
                 "slack_app",
-                "teams_app"
+                "teams_app",
+                "zoom_app"
               ]
             },
-            "description": "已关闭故障的卡片仍保留自定义操作按钮的 IM 应用。可选值：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`；空列表表示所有应用都隐藏这些按钮。"
+            "description": "已关闭故障的卡片仍保留自定义操作按钮的 IM 应用。可选值：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`、`zoom_app`；空列表表示所有应用都隐藏这些按钮。"
           },
           "incident_card_hidden_fields": {
             "$ref": "#/components/schemas/IncidentCardHiddenFields",
             "description": "按 IM 应用类型配置要隐藏的故障卡片字段。"
+          },
+          "incident_card_inline_actions": {
+            "$ref": "#/components/schemas/IncidentCardInlineActionsInput",
+            "description": "按 IM 应用类型配置的故障卡片操作位置。键为 IM 应用类型；某个应用传 null 表示重置为该 IM 应用的默认行为。"
           },
           "incident_card_footers": {
             "oneOf": [
@@ -29671,14 +29770,19 @@
                 "dingtalk_app",
                 "wecom_app",
                 "slack_app",
-                "teams_app"
+                "teams_app",
+                "zoom_app"
               ]
             },
-            "description": "对已关闭故障的卡片仍保留自定义操作按钮的 IM 应用（未关闭的故障总会显示）。取值：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`。为空或 `null` 时，所有应用的已关闭故障卡片都隐藏这些按钮。"
+            "description": "对已关闭故障的卡片仍保留自定义操作按钮的 IM 应用（未关闭的故障总会显示）。取值：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`、`zoom_app`。为空或 `null` 时，所有应用的已关闭故障卡片都隐藏这些按钮。"
           },
           "incident_card_hidden_fields": {
             "$ref": "#/components/schemas/IncidentCardHiddenFields",
             "description": "按 IM 应用类型配置的故障卡片隐藏字段，未配置时为空对象。"
+          },
+          "incident_card_inline_actions": {
+            "$ref": "#/components/schemas/IncidentCardInlineActions",
+            "description": "按 IM 应用类型配置的事件卡片外置操作与隐藏方式。"
           },
           "incident_card_footers": {
             "oneOf": [
@@ -30021,14 +30125,19 @@
                 "dingtalk_app",
                 "wecom_app",
                 "slack_app",
-                "teams_app"
+                "teams_app",
+                "zoom_app"
               ]
             },
-            "description": "传入时整体替换保留自定义操作按钮的应用列表。可选值：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`；不传该字段则保持不变。"
+            "description": "传入时整体替换保留自定义操作按钮的应用列表。可选值：`feishu_app`、`dingtalk_app`、`wecom_app`、`slack_app`、`teams_app`、`zoom_app`；不传该字段则保持不变。"
           },
           "incident_card_hidden_fields": {
             "$ref": "#/components/schemas/IncidentCardHiddenFields",
             "description": "按 IM 应用类型配置要隐藏的故障卡片字段。传入时整体替换已存的值；不传则保持不变。"
+          },
+          "incident_card_inline_actions": {
+            "$ref": "#/components/schemas/IncidentCardInlineActionsInput",
+            "description": "按 IM 应用类型配置的故障卡片操作位置。键为 IM 应用类型；某个应用传 null 表示重置为该 IM 应用的默认行为。"
           },
           "incident_card_footers": {
             "oneOf": [
@@ -31685,6 +31794,10 @@
               "slack_app",
               ""
             ]
+          },
+          "share_link": {
+            "type": "string",
+            "description": "作战室群聊的加入链接，仅当平台提供时返回（Zoom 应用群聊返回其频道链接）。平台不提供分享链接时不返回该字段。"
           },
           "chat_name": {
             "type": "string",
@@ -40589,6 +40702,10 @@
             "description": "漏斗 ID（创建时分配的 short UUID）。",
             "type": "string"
           },
+          "group": {
+            "type": "string",
+            "description": "漏斗所属的分组名；未分组时为空字符串。"
+          },
           "name": {
             "description": "漏斗名称，1-128 个字符。",
             "maxLength": 128,
@@ -41320,6 +41437,10 @@
             "maxLength": 128,
             "minLength": 1,
             "type": "string"
+          },
+          "group": {
+            "type": "string",
+            "description": "可选的漏斗分组名，用于在列表中归类，去除首尾空格后最多 64 个字符。为空表示不分组。"
           }
         },
         "required": [
@@ -41349,6 +41470,10 @@
             "maxLength": 128,
             "minLength": 1,
             "type": "string"
+          },
+          "group": {
+            "type": "string",
+            "description": "可选的漏斗分组名，用于在列表中归类，去除首尾空格后最多 64 个字符。为空表示不分组。"
           }
         },
         "required": [
@@ -76742,6 +76867,548 @@
             "description": "升级失败的采集器数。"
           }
         }
+      },
+      "MaintenanceWindowCreateRequest": {
+        "type": "object",
+        "description": "创建维护窗口的参数。`time_filter`（一次性）与 `time_filters`（周期性）必须且只能设置其中一个。",
+        "required": [
+          "rule_name",
+          "scope_type"
+        ],
+        "properties": {
+          "rule_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "维护窗口名称，1–60 个字符；首尾空格会被去除。"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "维护窗口的说明，最多 500 个字符；首尾空格会被去除。"
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "account",
+              "team"
+            ],
+            "description": "窗口范围：`account` 表示账户级（覆盖账户下所有协作空间，仅账户所有者或管理员可创建）；`team` 表示团队级（覆盖 `team_ids` 中的团队）。"
+          },
+          "channel_scope": {
+            "type": "string",
+            "enum": [
+              "all_in_teams",
+              "selected"
+            ],
+            "description": "`scope_type=team` 时窗口覆盖的协作空间：`all_in_teams`（默认，所选团队的全部协作空间，包含之后新建的）或 `selected`（仅 `channel_ids` 中的协作空间）。账户级范围下该字段被忽略并置空。"
+          },
+          "team_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "窗口覆盖的团队，最多 10 个。`scope_type` 为 `team` 时必填；账户级范围下会被清空。"
+          },
+          "channel_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "窗口覆盖的协作空间，最多 50 个，且每个都需属于 `team_ids` 中的团队。`channel_scope` 为 `selected` 时必填；`all_in_teams` 与账户级范围下会被清空。"
+          },
+          "time_filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimeFilter"
+            },
+            "description": "周期性时间窗。`time_filters` 与 `time_filter` 必须且只能设置其中一个。"
+          },
+          "time_filter": {
+            "$ref": "#/components/schemas/OnceTimeFilter",
+            "description": "一次性时间窗（Unix 秒）。只有一次性窗口支持延长或提前结束。"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/FilterGroup",
+            "description": "告警事件匹配条件（OR 组合的 AND 组）；命中的事件在窗口内被静默。为空则匹配范围内全部事件。"
+          },
+          "is_directly_discard": {
+            "type": "boolean",
+            "description": "为 true 时命中的告警事件会被直接丢弃；为 false 时告警仍会被记录，但标记为被该窗口静默。"
+          },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "enum": [
+              0,
+              1,
+              30
+            ],
+            "description": "窗口过期后记录保留的天数：`0`、`1` 或 `30`。省略或为 null 时默认 `30`。"
+          }
+        }
+      },
+      "MaintenanceWindowUpdateRequest": {
+        "type": "object",
+        "description": "替换维护窗口配置的参数。`description`、`is_directly_discard` 和 `retention_days` 每次都会被覆盖，省略即重置为空、false 与 `30`。",
+        "required": [
+          "rule_id",
+          "rule_name",
+          "scope_type"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{24}$",
+            "description": "维护窗口 ID（MongoDB ObjectID 十六进制），可从 `POST /maintenance/window/list` 获取。"
+          },
+          "rule_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "维护窗口名称，1–60 个字符；首尾空格会被去除。"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "维护窗口的说明，最多 500 个字符；首尾空格会被去除。"
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "account",
+              "team"
+            ],
+            "description": "窗口范围：`account` 表示账户级（覆盖账户下所有协作空间，仅账户所有者或管理员可创建）；`team` 表示团队级（覆盖 `team_ids` 中的团队）。"
+          },
+          "channel_scope": {
+            "type": "string",
+            "enum": [
+              "all_in_teams",
+              "selected"
+            ],
+            "description": "`scope_type=team` 时窗口覆盖的协作空间：`all_in_teams`（默认，所选团队的全部协作空间，包含之后新建的）或 `selected`（仅 `channel_ids` 中的协作空间）。账户级范围下该字段被忽略并置空。"
+          },
+          "team_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "窗口覆盖的团队，最多 10 个。`scope_type` 为 `team` 时必填；账户级范围下会被清空。"
+          },
+          "channel_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "窗口覆盖的协作空间，最多 50 个，且每个都需属于 `team_ids` 中的团队。`channel_scope` 为 `selected` 时必填；`all_in_teams` 与账户级范围下会被清空。"
+          },
+          "time_filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimeFilter"
+            },
+            "description": "周期性时间窗。`time_filters` 与 `time_filter` 必须且只能设置其中一个。"
+          },
+          "time_filter": {
+            "$ref": "#/components/schemas/OnceTimeFilter",
+            "description": "一次性时间窗（Unix 秒）。只有一次性窗口支持延长或提前结束。"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/FilterGroup",
+            "description": "告警事件匹配条件（OR 组合的 AND 组）；命中的事件在窗口内被静默。为空则匹配范围内全部事件。"
+          },
+          "is_directly_discard": {
+            "type": "boolean",
+            "description": "为 true 时命中的告警事件会被直接丢弃；为 false 时告警仍会被记录，但标记为被该窗口静默。"
+          },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "enum": [
+              0,
+              1,
+              30
+            ],
+            "description": "窗口过期后记录保留的天数：`0`、`1` 或 `30`。省略或为 null 时默认 `30`。"
+          }
+        }
+      },
+      "MaintenanceWindowIDRequest": {
+        "type": "object",
+        "description": "指定一个维护窗口。",
+        "required": [
+          "rule_id"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{24}$",
+            "description": "维护窗口 ID（MongoDB ObjectID 十六进制），可从 `POST /maintenance/window/list` 获取。"
+          }
+        }
+      },
+      "MaintenanceWindowExtendRequest": {
+        "type": "object",
+        "description": "延长一次性维护窗口的参数。",
+        "required": [
+          "rule_id"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{24}$",
+            "description": "维护窗口 ID（MongoDB ObjectID 十六进制），必须是使用一次性 `time_filter` 的窗口。"
+          },
+          "extend_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "延长到窗口结束时间上的秒数，范围 60–86400。省略或为 `0` 时按 1800 秒延长。"
+          }
+        }
+      },
+      "MaintenanceWindowPurgeExpiredRequest": {
+        "type": "object",
+        "description": "清理过期维护窗口记录参数。",
+        "properties": {
+          "older_than_days": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 365,
+            "description": "清理结束时间早于该天数的过期窗口，范围 1–365。省略或为 `0` 时默认 30 天。"
+          }
+        }
+      },
+      "MaintenanceWindowListRequest": {
+        "type": "object",
+        "description": "查询维护窗口列表的过滤条件，多个条件按 AND 组合。",
+        "properties": {
+          "channel_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "只返回覆盖该协作空间的维护窗口。"
+          },
+          "channel_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "只返回覆盖其中至少一个协作空间的维护窗口；与 `channel_id` 同时给出时合并判断。"
+          },
+          "scope_type": {
+            "type": "string",
+            "description": "只返回该范围的维护窗口：`account` 或 `team`。"
+          },
+          "lifecycle_status": {
+            "type": "string",
+            "description": "只返回处于该生命周期状态的维护窗口：`active`、`scheduled` 或 `expired`。"
+          },
+          "query": {
+            "type": "string",
+            "description": "对窗口名称或描述做不区分大小写的子串匹配。"
+          }
+        }
+      },
+      "MaintenanceWindowItem": {
+        "type": "object",
+        "description": "维护窗口及其在响应时刻计算出的生命周期状态。",
+        "required": [
+          "rule_id",
+          "account_id",
+          "rule_name",
+          "description",
+          "scope_type",
+          "channel_scope",
+          "team_ids",
+          "channel_ids",
+          "filters",
+          "time_filters",
+          "time_filter",
+          "is_directly_discard",
+          "retention_days",
+          "lifecycle_status",
+          "is_effective",
+          "can_edit",
+          "creator_id",
+          "updated_by",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{24}$",
+            "description": "维护窗口 ID（MongoDB ObjectID 十六进制）。"
+          },
+          "account_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "窗口所属账户 ID。"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "维护窗口名称。"
+          },
+          "description": {
+            "type": "string",
+            "description": "维护窗口说明；未填写时为空字符串。"
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "account",
+              "team"
+            ],
+            "description": "窗口范围：`account`（账户下所有协作空间）或 `team`（`team_ids` 中的团队）。"
+          },
+          "channel_scope": {
+            "type": "string",
+            "description": "团队级窗口的协作空间覆盖方式：`all_in_teams` 或 `selected`；账户级窗口为空字符串。"
+          },
+          "team_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "窗口覆盖的团队 ID；账户级窗口为空数组。"
+          },
+          "channel_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "窗口覆盖的协作空间 ID；仅当 `channel_scope` 为 `selected` 时非空。"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/FilterGroup",
+            "description": "窗口匹配的告警事件条件（OR 组合的 AND 组）；空列表表示匹配范围内全部事件。"
+          },
+          "time_filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimeFilter"
+            },
+            "description": "周期性时间窗；使用一次性 `time_filter` 时为空数组。"
+          },
+          "time_filter": {
+            "$ref": "#/components/schemas/OnceTimeFilter",
+            "description": "一次性时间窗；使用周期性 `time_filters` 时该字段存在但值为零值。"
+          },
+          "is_directly_discard": {
+            "type": "boolean",
+            "description": "为 true 时命中的告警事件会被直接丢弃；为 false 时告警仍会被记录，但标记为被该窗口静默。"
+          },
+          "retention_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "窗口过期后记录保留的天数：`0`、`1` 或 `30`。"
+          },
+          "lifecycle_status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "scheduled",
+              "expired"
+            ],
+            "description": "响应时刻计算出的、纯时间驱动的生命周期状态：`active`（当前时间落在配置的时间窗内）、`scheduled`（一次性窗口尚未开始，或周期性窗口当前不在时间段内）、`expired`（一次性窗口已结束）。"
+          },
+          "is_effective": {
+            "type": "boolean",
+            "description": "`lifecycle_status` 为 `active` 时为 true。"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "description": "调用方成员是否可以更新、延长、提前结束或删除该窗口。"
+          },
+          "creator_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "创建窗口的成员 Person ID。"
+          },
+          "updated_by": {
+            "type": "integer",
+            "format": "int64",
+            "description": "最后更新窗口的成员 Person ID。"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "创建时间，Unix 时间戳（秒）。"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "最后更新时间，Unix 时间戳（秒）。"
+          }
+        }
+      },
+      "MaintenanceWindowCreateResponse": {
+        "type": "object",
+        "description": "新创建维护窗口的标识信息。",
+        "required": [
+          "rule_id",
+          "rule_name"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{24}$",
+            "description": "新建维护窗口的 ID（MongoDB ObjectID 十六进制）。"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "新建维护窗口的名称。"
+          }
+        }
+      },
+      "MaintenanceWindowExtendResponse": {
+        "type": "object",
+        "description": "延长维护窗口的结果。",
+        "required": [
+          "end_time"
+        ],
+        "properties": {
+          "end_time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "窗口新的结束时间，Unix 时间戳（秒）。"
+          }
+        }
+      },
+      "MaintenanceWindowPurgeExpiredResponse": {
+        "type": "object",
+        "description": "清理过期维护窗口的结果。",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "被清理的过期维护窗口数量。"
+          }
+        }
+      },
+      "MaintenanceWindowListResponse": {
+        "type": "object",
+        "description": "调用方可见的维护窗口列表，按存储顺序返回。",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MaintenanceWindowItem"
+            },
+            "description": "符合过滤条件的维护窗口；无匹配或账户未开通该功能时为空数组。"
+          }
+        }
+      },
+      "IncidentCardInlineActions": {
+        "type": "object",
+        "description": "按 IM 应用类型配置的事件卡片操作位置，键为 IM 应用类型。",
+        "propertyNames": {
+          "type": "string",
+          "enum": [
+            "feishu_app",
+            "dingtalk_app",
+            "slack_app",
+            "teams_app",
+            "wecom_app",
+            "zoom_app"
+          ]
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/IncidentCardAppActionConfig"
+        }
+      },
+      "IncidentCardInlineActionsInput": {
+        "type": "object",
+        "description": "要写入的事件卡片操作位置配置，按 IM 应用类型为键；某个应用传 null 表示重置为该 IM 应用的默认行为。",
+        "propertyNames": {
+          "type": "string",
+          "enum": [
+            "feishu_app",
+            "dingtalk_app",
+            "slack_app",
+            "teams_app",
+            "wecom_app",
+            "zoom_app"
+          ]
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/IncidentCardAppActionConfig"
+        }
+      },
+      "IncidentCardAppActionConfig": {
+        "type": "object",
+        "description": "单个 IM 应用的故障卡片操作位置配置。",
+        "properties": {
+          "inline": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "被提升到卡片外置操作行的操作键：`unack`、`snooze` 或 `custom:<integration_id>`（每个应用最多 200 个）。省略或为 null 表示沿用该 IM 应用的旧默认行为；显式空数组表示把所有可配置操作降级到「更多」菜单。"
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "在该 IM 应用上隐藏的内置操作：`unack`、`snooze`（去重前最多 16 项）。"
+          },
+          "quick_silence_enabled": {
+            "type": "boolean",
+            "description": "为 true 时该 IM 应用的卡片会显示快捷静默链接按钮。默认为 false，以保持现有卡片不变。"
+          }
+        }
+      },
+      "SessionWorker": {
+        "type": "object",
+        "description": "Mate 会话派发给某个工作会话的一个子任务。",
+        "required": [
+          "session_id",
+          "title",
+          "status",
+          "updated_at"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "执行该任务的工作会话 ID。"
+          },
+          "title": {
+            "type": "string",
+            "description": "任务在 Chat Board 上显示的标题。"
+          },
+          "status": {
+            "type": "string",
+            "description": "该工作任务的当前状态（取自 Chat Board）。"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "该工作任务的最后更新时间，Unix 时间戳（毫秒）。"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -81133,7 +81800,7 @@
           "On-call/协作空间"
         ],
         "x-mint": {
-          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 次/分钟**；**20 次/秒** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- `time_filter`（一次性窗口）与 `time_filters`（周期窗口）必须且只能设置其一，且 `filters` 至少包含一个条件，否则返回 `InvalidParameter`。\n- 每个进入的事件依次经过排除策略、静默策略、抑制策略。命中第一条启用、时间窗口覆盖当前时刻且 `filters` 匹配的静默策略即生效。\n- 设置 `from_incident_id` 时，每个故障只能有一条启用的静默策略，再次创建返回 `InvalidParameter`。\n- `channel_id` 不存在时返回 `InvalidParameter`。\n- 调用者还必须拥有该协作空间的编辑权：账户所有者或管理员、协作空间创建者，或其管理团队成员（`managing_team_ids` 为空时为所属团队成员），否则返回 `AccessDenied`。\n- 每次调用都会记录到账户审计日志。",
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 次/分钟**；**20 次/秒** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- `time_filter`（一次性窗口）与 `time_filters`（周期窗口）必须且只能设置其一，且 `filters` 至少包含一个条件，否则返回 `InvalidParameter`。\n- 每个进入的事件依次经过排除策略、静默策略、抑制策略。命中第一条启用、时间窗口覆盖当前时刻且 `filters` 匹配的静默策略即生效。\n- 设置 `from_incident_id` 时，该故障必须属于所选的 `channel_id`，且每个故障只能有一条启用的静默策略，否则返回 `InvalidParameter`。\n- `channel_id` 不存在时返回 `InvalidParameter`。\n- 调用者还必须拥有该协作空间的编辑权：账户所有者或管理员、协作空间创建者，或其管理团队成员（`managing_team_ids` 为空时为所属团队成员），否则返回 `AccessDenied`。\n- 每次调用都会记录到账户审计日志。",
           "href": "/zh/api-reference/on-call/channels/channel-silence-rule-create",
           "metadata": {
             "sidebarTitle": "创建静默策略"
@@ -90877,7 +91544,7 @@
           "平台/成员管理"
         ],
         "x-mint": {
-          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 次/分钟**；**20 次/秒** |\n| 权限要求 | 无 —— 持有有效的 `app_key` 即可调用 |\n\n## 使用说明\n\n- 使用 `member_id`、`member_name`、`email`、`phone` 或 `ref_id` 中任一字段定位成员；如果同时传多个字段，服务端按上述顺序匹配。\n- 调用者必须是账户主体、该成员本人或拥有 Admin 角色，否则返回 `403 AccessDenied`。\n- `updates` 承载要写入的新资料，支持 `member_name`、`password`、`phone`、`country_code`、`email`、`avatar`、`locale`、`time_zone`、`ref_id`。省略或为 `null` 的字段保持原值；`updates` 至少要带一个字段。\n- 新的 `member_name`、`email`、`phone` 不能已属于本账户其他成员，冲突时返回 `400`。修改后的 `email` 或 `phone` 会被标记为未验证，除非 `from` 为 `api`、账户关闭了成员邀请，且被修改的成员不是调用者本人。\n- `updates.time_zone` 传空字符串会清除成员自己的时区，使其跟随账户时区。\n- `updates.country_code` 为 ISO 3166-1 alpha-2 地区代码（如 \"CN\"、\"US\"）。它是独立可更新字段：无需同时传 `updates.phone`，即使手机号不变也会写入新的地区代码；显式传空字符串会被拒绝（400）。\n- 当 `updates.phone` 不带 \"+\" 前缀时，按 `updates.country_code` 作为地区提示解析；未传时依次回退到成员已存的地区代码、默认值 \"CN\"。\"86\" 等数字电话区号仅在解析场景兼容，存储值一律为 ISO 地区代码。\n- 顶层的 `country_code` 仅作为定位用 `phone` 的解析提示，不会被存储。\n- 各字段逐个写入；若后面的字段校验失败，同一次调用中已写入的字段不会回滚。\n- 通过单点登录同步的成员，在单点登录配置将其设为不可编辑，或账户已无生效的单点登录配置时无法修改。\n- 同一账户内并发的资料更新或成员邀请可能返回 `429 RequestTooFrequently`，请稍后重试。\n- 每次调用都会记录到账户审计日志，请不要把敏感信息放在请求字段中。",
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 次/分钟**；**20 次/秒** |\n| 权限要求 | 无 —— 持有有效的 `app_key` 即可调用 |\n\n## 使用说明\n\n- 使用 `member_id`、`member_name`、`email`、`phone` 或 `ref_id` 中任一字段定位成员；如果同时传多个字段，服务端按上述顺序匹配。\n- 调用者必须是账户主体、该成员本人或拥有 Admin 角色，否则返回 `403 AccessDenied`。\n- `updates` 承载要写入的新资料，支持 `member_name`、`password`、`phone`、`country_code`、`email`、`avatar`、`locale`、`time_zone`、`ref_id`。省略或为 `null` 的字段保持原值；`updates` 至少要带一个字段。\n- 新的 `member_name`、`email`、`phone` 不能已属于本账户其他成员，冲突时返回 `400`。修改后的 `email` 或 `phone` 会被标记为未验证，除非账户关闭了成员邀请，且调用者是账户所有者或在修改其他成员。\n- `updates.time_zone` 传空字符串会清除成员自己的时区，使其跟随账户时区。\n- `updates.country_code` 为 ISO 3166-1 alpha-2 地区代码（如 \"CN\"、\"US\"）。它是独立可更新字段：无需同时传 `updates.phone`，即使手机号不变也会写入新的地区代码；显式传空字符串会被拒绝（400）。\n- 当 `updates.phone` 不带 \"+\" 前缀时，按 `updates.country_code` 作为地区提示解析；未传时依次回退到成员已存的地区代码、默认值 \"CN\"。\"86\" 等数字电话区号仅在解析场景兼容，存储值一律为 ISO 地区代码。\n- 顶层的 `country_code` 仅作为定位用 `phone` 的解析提示，不会被存储。\n- 各字段逐个写入；若后面的字段校验失败，同一次调用中已写入的字段不会回滚。\n- 通过单点登录同步的成员，在单点登录配置将其设为不可编辑，或账户已无生效的单点登录配置时无法修改。\n- 同一账户内并发的资料更新或成员邀请可能返回 `429 RequestTooFrequently`，请稍后重试。\n- 每次调用都会记录到账户审计日志，请不要把敏感信息放在请求字段中。",
           "href": "/zh/api-reference/platform/members/member-reset-info",
           "metadata": {
             "sidebarTitle": "重置成员信息"
@@ -90956,7 +91623,7 @@
           "平台/成员管理"
         ],
         "x-mint": {
-          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 次/分钟**；**20 次/秒** |\n| 权限要求 | **成员管理**（`organization`） |\n\n## 使用说明\n\n- 每个条目需要提供 `email`，或同时提供 `member_name` 和 `phone`。\n- 邮箱或手机号已属于本账户成员的条目会被静默跳过；`items` 只列出本次新建的成员，一个都没有创建时为 `null`。\n- 新成员以 `pending` 状态创建，并通过邮件或短信收到邀请。\n- 邮箱以小写存储。账户限制了成员邮箱域名时，不在白名单内的地址返回 `400`；同一请求内邮箱或手机号重复也返回 `400`。\n- `country_code` 必须是 ISO 3166-1 alpha-2 地区代码（如 \"CN\"）；写入前校验并统一转为大写，非法值返回 400。\n- 当成员的 `phone` 不带 \"+\" 前缀时，按该成员的 `country_code` 作为地区提示解析（未传时默认 \"CN\"）。\n- 每次调用都会记录到账户审计日志，请不要把敏感信息放在请求字段中。",
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 次/分钟**；**20 次/秒** |\n| 权限要求 | **成员管理**（`organization`） |\n\n## 使用说明\n\n- 每个条目需要提供 `email`，或同时提供 `member_name` 和 `phone`。\n- 邮箱或手机号已属于本账户成员的条目会被静默跳过；`items` 只列出本次新建的成员，一个都没有创建时为 `null`。\n- 新成员以 `pending` 状态创建，并通过邮件或短信收到邀请。\n- 邮箱以小写存储。账户限制了成员邮箱域名时，不在白名单内的地址返回 `400`；同一请求内邮箱或手机号重复也返回 `400`。\n- `country_code` 必须是 ISO 3166-1 alpha-2 地区代码（如 \"CN\"）；写入前校验并统一转为大写，非法值返回 400。\n- 当成员的 `phone` 不带 \"+\" 前缀时，按该成员的 `country_code` 作为地区提示解析（未传时默认 \"CN\"）。\n- `team_ids` 会在成员创建成功或接受邀请后把其加入对应团队；每个成员最多 20 个团队，且团队必须存在且处于启用状态，否则返回 `400`。非管理员调用方需要「团队管理」权限，且对自己不是创建者的团队须为所在成员，否则返回 `AccessDenied`。\n- 每次调用都会记录到账户审计日志，请不要把敏感信息放在请求字段中。",
           "href": "/zh/api-reference/platform/members/member-invite",
           "metadata": {
             "sidebarTitle": "邀请成员"
@@ -96003,7 +96670,7 @@
           "RUM/应用管理"
         ],
         "x-mint": {
-          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **1,000 次/分钟**；**50 次/秒** |\n| 权限要求 | 无 —— 持有有效的 `app_key` 即可调用 |\n\n## 使用说明\n\n- 调用者无权访问的私有应用不会出现在结果中；账户所有者和账户管理员可以看到全部应用。\n- `is_my_team: true` 只保留调用者所在团队拥有的应用；调用者所在团队没有任何应用，或调用者不属于任何团队时，返回空列表。\n- `team_id`、`query`、`is_my_team` 之间是“与”关系。\n- 默认按 `updated_at` 倒序排列，可用 `orderby`/`asc` 调整。",
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **1,000 次/分钟**；**50 次/秒** |\n| 权限要求 | 无 —— 持有有效的 `app_key` 即可调用 |\n\n## 使用说明\n\n- 调用者无权访问的私有应用不会出现在结果中；账户所有者和账户管理员可以看到全部应用。\n- `is_my_team: true` 只保留调用者所在团队拥有的应用；调用者所在团队没有任何应用，或调用者不属于任何团队时，返回空列表。\n- `team_id`、`query`、`is_my_team` 之间是“与”关系；`is_my_team: true` 与 `is_my_starred: true` 不能同时使用。\n- 默认按 `updated_at` 倒序排列，可用 `orderby`/`asc` 调整。",
           "href": "/zh/api-reference/rum/applications/rum-application-read-list",
           "metadata": {
             "sidebarTitle": "查询应用列表"
@@ -107964,7 +108631,8 @@
                     },
                     "run": {
                       "run_id": "trun_5oDvqiG64uur6sBNsTc4u",
-                      "session_id": "sess_f8oDvqiG64uur6sBNsTc4u"
+                      "session_id": "sess_f8oDvqiG64uur6sBNsTc4u",
+                      "status": "running"
                     }
                   }
                 }
@@ -144994,6 +145662,734 @@
           }
         }
       }
+    },
+    "/maintenance/window/create": {
+      "post": {
+        "operationId": "maintenance-window-write-create",
+        "summary": "创建维护窗口",
+        "description": "创建维护窗口，在计划维护期间静默多个协作空间或团队中匹配的告警。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 requests/minute**；**20 requests/second** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 账户需已开通维护窗口功能，否则返回 `AccessDenied`。\n- `scope_type=account` 为账户级，仅账户所有者或管理员可创建；`team` 必须提供 `team_ids`，且调用方需属于或创建了这些团队，否则返回 `AccessDenied`。\n- `time_filter` 与 `time_filters` 必须且只能设置一个；`filters` 可省略，表示匹配范围内全部事件。\n- 每个账户最多允许 100 个处于 active 或 scheduled 状态的窗口；`retention_days` 只能为 `0`、`1` 或 `30`。\n- 每次调用都会记入账户审计日志。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-write-create",
+          "metadata": {
+            "sidebarTitle": "创建维护窗口"
+          }
+        },
+        "x-flashduty-access": "write",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MaintenanceWindowCreateResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {
+                    "rule_id": "69db2f66a0fe7db6448b1503",
+                    "rule_name": "Production release 2.4.0"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowCreateRequest"
+              },
+              "example": {
+                "rule_name": "Production release 2.4.0",
+                "description": "Silence alerts while releasing api-server 2.4.0",
+                "scope_type": "team",
+                "channel_scope": "all_in_teams",
+                "team_ids": [
+                  1001
+                ],
+                "time_filter": {
+                  "start_time": 1798200000,
+                  "end_time": 1798210800
+                },
+                "filters": [
+                  [
+                    {
+                      "key": "severity",
+                      "oper": "IN",
+                      "vals": [
+                        "Critical",
+                        "Warning"
+                      ]
+                    }
+                  ]
+                ],
+                "is_directly_discard": false,
+                "retention_days": 30
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/update": {
+      "post": {
+        "operationId": "maintenance-window-write-update",
+        "summary": "更新维护窗口",
+        "description": "替换现有维护窗口的全部配置。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 requests/minute**；**20 requests/second** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 创建时的校验同样适用：`time_filter` 与 `time_filters` 只能二选一，`retention_days` 只能为 `0`、`1` 或 `30`，且 `channel_ids` 必须属于所选团队。\n- `description`、`is_directly_discard` 和 `retention_days` 每次都会被覆盖，省略即重置为空、false 和 `30`。\n- 账户级窗口仅账户所有者或管理员可编辑；团队窗口需为创建者或窗口覆盖的全部团队成员，否则返回 `AccessDenied`。\n- `rule_id` 不存在或不可见时返回 `InvalidParameter`（\"maintenance window not found\"）。\n- 每次调用都会记入账户审计日志。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-write-update",
+          "metadata": {
+            "sidebarTitle": "更新维护窗口"
+          }
+        },
+        "x-flashduty-access": "write",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EmptyResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowUpdateRequest"
+              },
+              "example": {
+                "rule_id": "69db2f66a0fe7db6448b1503",
+                "rule_name": "Production release 2.4.1",
+                "description": "Silence alerts while releasing api-server 2.4.1",
+                "scope_type": "team",
+                "channel_scope": "all_in_teams",
+                "team_ids": [
+                  1001
+                ],
+                "time_filter": {
+                  "start_time": 1798203600,
+                  "end_time": 1798210800
+                },
+                "filters": [
+                  [
+                    {
+                      "key": "severity",
+                      "oper": "IN",
+                      "vals": [
+                        "Critical",
+                        "Warning"
+                      ]
+                    }
+                  ]
+                ],
+                "is_directly_discard": false,
+                "retention_days": 30
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/delete": {
+      "post": {
+        "operationId": "maintenance-window-write-delete",
+        "summary": "删除维护窗口",
+        "description": "删除维护窗口，使其不再静默告警。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 requests/minute**；**20 requests/second** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 永久删除该窗口；调用方需具备编辑权限，否则返回 `AccessDenied`。\n- 账户级窗口仅账户所有者或管理员可删除。\n- `rule_id` 不存在或不可见时返回 `InvalidParameter`（\"maintenance window not found\"）。\n- 每次调用都会记入账户审计日志。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-write-delete",
+          "metadata": {
+            "sidebarTitle": "删除维护窗口"
+          }
+        },
+        "x-flashduty-access": "write",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EmptyResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowIDRequest"
+              },
+              "example": {
+                "rule_id": "69db2f66a0fe7db6448b1503"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/extend": {
+      "post": {
+        "operationId": "maintenance-window-write-extend",
+        "summary": "延长维护窗口",
+        "description": "按指定秒数顺延一次性维护窗口的结束时间。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 requests/minute**；**20 requests/second** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 只有使用一次性 `time_filter` 的窗口支持延长；周期性窗口返回 `InvalidParameter`（\"only once maintenance windows can be extended\"）。\n- `extend_seconds` 省略或为 `0` 时默认 1800 秒；允许范围 60–86400。\n- 调用方需具备该窗口的编辑权限，否则返回 `AccessDenied`。\n- 每次调用都会记入账户审计日志。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-write-extend",
+          "metadata": {
+            "sidebarTitle": "延长维护窗口"
+          }
+        },
+        "x-flashduty-access": "write",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MaintenanceWindowExtendResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {
+                    "end_time": 1798214400
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowExtendRequest"
+              },
+              "example": {
+                "rule_id": "69db2f66a0fe7db6448b1503",
+                "extend_seconds": 3600
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/end-early": {
+      "post": {
+        "operationId": "maintenance-window-write-end-early",
+        "summary": "提前结束维护窗口",
+        "description": "立即结束一次性维护窗口，不再等待其结束时间。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **300 requests/minute**；**20 requests/second** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 只有使用一次性 `time_filter` 的窗口支持提前结束；周期性窗口返回 `InvalidParameter`（\"only once maintenance windows can be ended early\"）。\n- 窗口的 `end_time` 会被设置为略早于当前时间，因此立即停止生效。\n- 调用方需具备该窗口的编辑权限，否则返回 `AccessDenied`。\n- 每次调用都会记入账户审计日志。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-write-end-early",
+          "metadata": {
+            "sidebarTitle": "提前结束维护窗口"
+          }
+        },
+        "x-flashduty-access": "write",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EmptyResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowIDRequest"
+              },
+              "example": {
+                "rule_id": "69db2f66a0fe7db6448b1503"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/purge-expired": {
+      "post": {
+        "operationId": "maintenance-window-write-purge-expired",
+        "summary": "清理过期维护窗口",
+        "description": "清理结束时间早于指定天数的过期维护窗口记录。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **60 requests/minute**；**10 requests/second** |\n| 权限要求 | **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 仅账户所有者或管理员可调用，其他成员返回 `AccessDenied`。\n- 清理结束时间早于 `older_than_days`（默认 30，范围 1–365）天的过期窗口，并返回清理数量。\n- 每次调用都会记入账户审计日志。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-write-purge-expired",
+          "metadata": {
+            "sidebarTitle": "清理过期维护窗口"
+          }
+        },
+        "x-flashduty-access": "write",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MaintenanceWindowPurgeExpiredResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {
+                    "removed": 2
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowPurgeExpiredRequest"
+              },
+              "example": {
+                "older_than_days": 30
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/info": {
+      "post": {
+        "operationId": "maintenance-window-read-info",
+        "summary": "查看维护窗口详情",
+        "description": "查询单个维护窗口详情，包含计算出的生命周期状态与调用方的编辑权限。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **1,000 requests/minute**；**50 requests/second** |\n| 权限要求 | **协作空间查看**（`on-call`）或 **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 窗口不存在、调用方不可见或账户未开通该功能时返回 `InvalidParameter`（\"maintenance window not found\"）。\n- `lifecycle_status` 与 `is_effective` 在响应时实时计算；`can_edit` 反映调用方的编辑权限。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-read-info",
+          "metadata": {
+            "sidebarTitle": "查看维护窗口详情"
+          }
+        },
+        "x-flashduty-access": "read",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MaintenanceWindowItem"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {
+                    "rule_id": "69db2f66a0fe7db6448b1503",
+                    "account_id": 2451002751131,
+                    "rule_name": "Production release 2.4.0",
+                    "description": "Silence alerts while releasing api-server 2.4.0",
+                    "scope_type": "team",
+                    "channel_scope": "all_in_teams",
+                    "team_ids": [
+                      1001
+                    ],
+                    "channel_ids": [],
+                    "filters": [
+                      [
+                        {
+                          "key": "severity",
+                          "oper": "IN",
+                          "vals": [
+                            "Critical",
+                            "Warning"
+                          ]
+                        }
+                      ]
+                    ],
+                    "time_filters": [],
+                    "time_filter": {
+                      "start_time": 1798200000,
+                      "end_time": 1798210800
+                    },
+                    "is_directly_discard": false,
+                    "retention_days": 30,
+                    "lifecycle_status": "scheduled",
+                    "is_effective": false,
+                    "can_edit": true,
+                    "creator_id": 3790925372131,
+                    "updated_by": 3790925372131,
+                    "created_at": 1798187782,
+                    "updated_at": 1798187782
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowIDRequest"
+              },
+              "example": {
+                "rule_id": "69db2f66a0fe7db6448b1503"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/window/list": {
+      "post": {
+        "operationId": "maintenance-window-read-list",
+        "summary": "查询维护窗口列表",
+        "description": "查询调用方可见的维护窗口列表，可按范围、生命周期状态与协作空间过滤。",
+        "tags": [
+          "On-call/维护窗口"
+        ],
+        "x-mint": {
+          "content": "## 限制说明\n\n| 项目 | 说明 |\n| ---- | ---- |\n| 速率限制 | 每个账户 **1,000 requests/minute**；**50 requests/second** |\n| 权限要求 | **协作空间查看**（`on-call`）或 **协作空间管理**（`on-call`） |\n\n## 使用说明\n\n- 返回账户级窗口以及调用方所在团队的窗口，每项都带有 `can_edit` 与计算出的生命周期状态。\n- 账户未开通该功能时返回空的 `items` 列表。\n- 所有过滤条件按 AND 组合；`channel_id` 匹配不到任何窗口时返回空列表而非报错。",
+          "href": "/zh/api-reference/on-call/maintenance-windows/maintenance-window-read-list",
+          "metadata": {
+            "sidebarTitle": "查询维护窗口列表"
+          }
+        },
+        "x-flashduty-access": "read",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/MaintenanceWindowListResponse"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "request_id": "01HK8XQE3Z7JM2NTFQ5YJ8P9R4",
+                  "data": {
+                    "items": [
+                      {
+                        "rule_id": "69db2f66a0fe7db6448b1503",
+                        "account_id": 2451002751131,
+                        "rule_name": "Database migration 2026-12",
+                        "description": "Primary database migration window",
+                        "scope_type": "team",
+                        "channel_scope": "all_in_teams",
+                        "team_ids": [
+                          1001
+                        ],
+                        "channel_ids": [],
+                        "filters": [
+                          [
+                            {
+                              "key": "severity",
+                              "oper": "IN",
+                              "vals": [
+                                "Critical",
+                                "Warning"
+                              ]
+                            }
+                          ]
+                        ],
+                        "time_filters": [],
+                        "time_filter": {
+                          "start_time": 1798180000,
+                          "end_time": 1798190000
+                        },
+                        "is_directly_discard": false,
+                        "retention_days": 30,
+                        "lifecycle_status": "active",
+                        "is_effective": true,
+                        "can_edit": true,
+                        "creator_id": 3790925372131,
+                        "updated_by": 3790925372131,
+                        "created_at": 1798187782,
+                        "updated_at": 1798187782
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceWindowListRequest"
+              },
+              "example": {
+                "scope_type": "team",
+                "lifecycle_status": "active"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "security": [
@@ -145173,6 +146569,10 @@
     {
       "name": "On-call/专属集成",
       "description": "管理各协作空间的专属告警集成。"
+    },
+    {
+      "name": "On-call/维护窗口",
+      "description": ""
     },
     {
       "description": "定义和查看把原始 RUM 动作聚合为「行为事件」的规则。",
