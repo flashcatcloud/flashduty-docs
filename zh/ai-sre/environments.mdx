@@ -179,7 +179,7 @@ AI SRE 提供两类运行环境：
 
     安装时会一并下载执行命令所需的 Git Bash（PortableGit，从国内镜像下载，解压前校验 SHA-256）。机器上已经有 Git 也照样单独装一份，Runner 用它执行 Agent 下发的命令。程序装在当前用户目录 `%LOCALAPPDATA%\flashduty-runner`，不需要管理员权限；安装完成后注册当前用户的登录自启并立即启动，日志写在 `%LOCALAPPDATA%\flashduty-runner\runner.log`。支持 Windows x64 与 ARM64。
 
-    重新执行同一条命令会升级并重启 Runner；需要固定版本时，在执行前先设置 `$env:FLASHDUTY_RUNNER_VERSION='v0.1.52'`。不希望自动升级时，在 `%LOCALAPPDATA%\flashduty-runner\runner.env` 里写入 `FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true`。脚本会自动沿用 Windows 的系统代理设置；只配置了 PAC 脚本时 Runner 无法使用，需要在同一个 `runner.env` 里写入 `HTTPS_PROXY`。
+    重新执行同一条命令会升级并重启 Runner；需要固定版本时，在执行前先设置 `$env:FLASHDUTY_RUNNER_VERSION='v0.1.56'`。不希望自动升级时，在 `%LOCALAPPDATA%\flashduty-runner\runner.env` 里写入 `FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true`。脚本会自动沿用 Windows 的系统代理设置；只配置了 PAC 脚本时 Runner 无法使用，需要在同一个 `runner.env` 里写入 `HTTPS_PROXY`。
 
     企业电脑上的安全软件（Defender、360、天擎等）可能拦截安装或运行，请按指纹放行：在 PowerShell 中执行 `Get-FileHash "$env:LOCALAPPDATA\flashduty-runner\flashduty-runner.exe"`，把输出的 SHA256 值交给 IT。如果本机的 AppLocker 或应用程序控制策略禁止运行用户目录下的程序，请 IT 放行 `%LOCALAPPDATA%\flashduty-runner`（含 `git` 子目录）。公司网络要走代理或有出口白名单时，还需要放行控制连接地址、安装脚本与版本下载源所在域名，以及存放 Git Bash 的国内镜像 `cdn.npmmirror.com` 的 443 端口。
   </Tab>
@@ -304,6 +304,34 @@ curl -fsSL https://static.flashduty.com/flashduty-runner/install.sh | \
 只有在 Runner 确实需要读取该用户的本地凭据或加入该用户所在权限组时，才指定 `RUN_AS`。否则优先使用默认 `flashduty` 用户。
 </Warning>
 
+### 同一台机器运行多个 Runner
+
+一台机器可以同时跑多个自托管 Runner。先在控制台为每个 Runner 单独创建一个自托管环境、各自拿到 Token，再给安装脚本加 `--name <名字>`（等价于环境变量 `NAME`），就会在默认实例旁边装出一个具名实例：
+
+```bash
+curl -fsSL https://static.flashduty.com/flashduty-runner/install.sh | \
+  sudo TOKEN=<your-token> \
+  URL=<connect-url> \
+  bash -s -- --name ops
+```
+
+名字只能用小写字母、数字和 `-`，以字母或数字开头，最长 31 个字符。不带 `--name` 的默认实例路径不变，具名实例每一处路径都带 `-<名字>` 后缀：
+
+| 项目 | 默认实例 | 具名实例 `--name ops` |
+|---|---|---|
+| systemd 服务 | `flashduty-runner.service` | `flashduty-runner-ops.service` |
+| 配置目录（`env` 文件所在） | `/etc/flashduty-runner/` | `/etc/flashduty-runner-ops/` |
+| 状态目录 | `/var/lib/flashduty-runner/` | `/var/lib/flashduty-runner-ops/` |
+| 命令行入口 | `/usr/local/bin/flashduty-runner` | `/usr/local/bin/flashduty-runner-ops` |
+
+每个实例有独立的二进制，平台推送的自更新只替换本实例的版本，不会动到同机的其他实例；[Linux 服务用户](#linux-服务用户)和安装脚本的安装锁是共用的，所以一台机器上的实例默认都跑在同一个 `flashduty` 用户下。
+
+对**已存在**的实例用不同的 Token 或 URL 重跑安装脚本会被拒绝，退出码 7，且拒绝发生在下载、停服和写文件之前：报错会写明实例名和已存的 URL，但不会打印任何 Token。处理方式二选一——换一个 `--name` 装成另一个实例，或加 `--replace`（等价于环境变量 `REPLACE=1`）明确覆盖这个实例。Token 和 URL 都没变的重复执行按普通升级处理。
+
+`--name` 不能与 `--user`（macOS 用户级安装）一起用。
+
+查看具名实例的状态和日志用 `systemctl status flashduty-runner-ops`、`journalctl -u flashduty-runner-ops`。卸载也按单个实例生效：`--uninstall --name ops` 只卸掉该实例并保留它的配置；`--purge --name ops` 连同该实例的配置和状态一起删除，但机器上还有其他 Runner 实例时会保留 `flashduty` 服务用户。
+
 ### Token、升级和卸载
 
 Token 是 Runner 连接 AI SRE 的唯一凭据。它会写入安装命令或环境变量中，请只在安装、升级或排查连接时查看，不要发给无关人员。若怀疑泄露，请删除对应环境后重新创建。
@@ -329,7 +357,7 @@ Runner 启动后会持续发送心跳。列表状态含义如下：
 
 卸载命令也在接入指引里，按安装方式不同：
 
-- **Linux (systemd) / 手动安装**：安装脚本的 `--uninstall`（保留配置卸载）与 `--purge`（清除配置与数据）。
+- **Linux (systemd) / 手动安装**：安装脚本的 `--uninstall`（保留配置卸载）与 `--purge`（清除配置与数据）。两者都只作用于一个实例——默认实例，或 `--name <名字>` 指定的那个（见[同一台机器运行多个 Runner](#同一台机器运行多个-runner)）。
 - **macOS 安装**：安装脚本加 `--user --uninstall`（停止 Runner，保留配置）或 `--user --purge`（同时清除配置与 workspace），不加 sudo。
 - **Windows 安装**：在 PowerShell 中执行 `$env:FLASHDUTY_RUNNER_UNINSTALL='1'; irm https://static.flashduty.com/flashduty-runner/install.ps1 | iex`——停止 Runner，并删除程序、登录自启项与 workspace 数据。
 - **Docker 安装**：卸载是容器命令，与安装脚本的参数无关——`docker rm -f flashduty-runner`（卸载，保留 `/var/flashduty/workspace` 数据）与 `docker rm -f flashduty-runner && rm -rf /var/flashduty/workspace`（彻底卸载，同时清除 workspace 数据）。
