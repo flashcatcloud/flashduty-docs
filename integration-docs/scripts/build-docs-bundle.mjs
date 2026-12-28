@@ -3,12 +3,12 @@
 // tools that grep/read Markdown directly instead of calling a search API.
 //
 // Page selection mirrors scripts/upload.sh (the Meilisearch sync): every
-// .md/.mdx file under zh/ or en/, except index pages.
+// .md/.mdx file under zh/ or en/, except index pages. OpenAPI specs are taken
+// strictly from docs.json so unreferenced or draft specs are never bundled.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { listOpenapiJsonFiles } from './upload-openapi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.resolve(__dirname, '..');
@@ -72,10 +72,74 @@ export function buildLocaleIndex(repoRoot, locale) {
   return { relPaths, lines };
 }
 
+export function listPublishedOpenapiFiles(
+  repoRoot,
+  {
+    docsJsonPath = path.join(repoRoot, 'docs.json'),
+    apiReferenceDir = path.join(repoRoot, 'api-reference')
+  } = {}
+) {
+  if (!fs.existsSync(docsJsonPath)) {
+    throw new Error(`docs.json does not exist: ${docsJsonPath}`);
+  }
+  if (!fs.existsSync(apiReferenceDir)) {
+    throw new Error(`OpenAPI directory does not exist: ${apiReferenceDir}`);
+  }
+
+  const docs = JSON.parse(fs.readFileSync(docsJsonPath, 'utf8'));
+  const files = new Set();
+
+  const recordSpec = (specPath) => {
+    if (typeof specPath !== 'string') return;
+    const normalized = specPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!normalized.startsWith('api-reference/') || !normalized.endsWith('.json')) {
+      return;
+    }
+    const file = normalized.slice('api-reference/'.length);
+    if (!file || file.includes('/') || file.includes('..')) {
+      throw new Error(`Invalid OpenAPI spec path in docs.json: ${specPath}`);
+    }
+    files.add(file);
+  };
+
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (typeof node.openapi === 'string') {
+      recordSpec(node.openapi);
+    } else if (Array.isArray(node.openapi)) {
+      for (const item of node.openapi) recordSpec(item);
+    }
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') walk(value);
+    }
+  };
+
+  walk(docs.navigation ?? docs);
+
+  const sorted = [...files].sort();
+  if (sorted.length === 0) {
+    throw new Error(`No published OpenAPI specs referenced in ${docsJsonPath}`);
+  }
+
+  for (const file of sorted) {
+    const fullPath = path.join(apiReferenceDir, file);
+    if (!fs.existsSync(fullPath)) {
+      throw new Error(`OpenAPI spec referenced in docs.json does not exist: ${fullPath}`);
+    }
+  }
+
+  return sorted;
+}
+
 export function buildDocsBundle({
   repoRoot,
   stagingDir,
   outDir,
+  docsJsonPath = path.join(repoRoot, 'docs.json'),
   apiReferenceDir = path.join(repoRoot, 'api-reference'),
   tarBin = 'tar'
 }) {
@@ -98,7 +162,7 @@ export function buildDocsBundle({
 
   const apiReferenceStagingDir = path.join(stagingDir, 'api-reference');
   fs.mkdirSync(apiReferenceStagingDir, { recursive: true });
-  const apiReferenceFiles = listOpenapiJsonFiles(apiReferenceDir);
+  const apiReferenceFiles = listPublishedOpenapiFiles(repoRoot, { docsJsonPath, apiReferenceDir });
   for (const file of apiReferenceFiles) {
     fs.copyFileSync(path.join(apiReferenceDir, file), path.join(apiReferenceStagingDir, file));
   }
