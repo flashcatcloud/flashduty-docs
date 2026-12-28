@@ -10,6 +10,7 @@ import {
   buildIndexLine,
   derivePublicUrl,
   listDocPages,
+  listPublishedOpenapiFiles,
   parseFrontmatter
 } from './build-docs-bundle.mjs';
 
@@ -78,7 +79,61 @@ function hasTar() {
   }
 }
 
-test('buildDocsBundle produces the fixed archive layout with no media files', { skip: !hasTar() }, () => {
+test('listPublishedOpenapiFiles returns only specs referenced in docs.json', () => {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-bundle-openapi-'));
+  fs.mkdirSync(path.join(repoRoot, 'api-reference'), { recursive: true });
+  fs.writeFileSync(path.join(repoRoot, 'api-reference', 'on-call.openapi.zh.json'), '{}\n');
+  fs.writeFileSync(path.join(repoRoot, 'api-reference', 'monitors.openapi.en.json'), '{}\n');
+  fs.writeFileSync(path.join(repoRoot, 'api-reference', 'draft.openapi.zh.json'), '{}\n');
+  fs.writeFileSync(path.join(repoRoot, 'api-reference', 'openapi.zh.json'), '{}\n');
+  fs.writeFileSync(
+    path.join(repoRoot, 'docs.json'),
+    JSON.stringify({
+      navigation: {
+        languages: [
+          {
+            language: 'zh',
+            tabs: [{ tab: 'API', groups: [{ group: 'On-call', openapi: 'api-reference/on-call.openapi.zh.json' }] }]
+          },
+          {
+            language: 'en',
+            tabs: [{ tab: 'API', groups: [{ group: 'Monitors', openapi: 'api-reference/monitors.openapi.en.json' }] }]
+          }
+        ]
+      }
+    })
+  );
+
+  assert.deepEqual(listPublishedOpenapiFiles(repoRoot), [
+    'monitors.openapi.en.json',
+    'on-call.openapi.zh.json'
+  ]);
+});
+
+test('listPublishedOpenapiFiles throws when docs.json references a missing spec', () => {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-bundle-missing-'));
+  fs.mkdirSync(path.join(repoRoot, 'api-reference'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoRoot, 'docs.json'),
+    JSON.stringify({
+      navigation: {
+        languages: [
+          {
+            language: 'zh',
+            tabs: [{ tab: 'API', groups: [{ group: 'Missing', openapi: 'api-reference/missing.openapi.zh.json' }] }]
+          }
+        ]
+      }
+    })
+  );
+
+  assert.throws(
+    () => listPublishedOpenapiFiles(repoRoot),
+    /OpenAPI spec referenced in docs\.json does not exist/
+  );
+});
+
+test('buildDocsBundle produces the fixed archive layout with only published OpenAPI specs and no media files', { skip: !hasTar() }, () => {
   const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-bundle-repo-'));
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-bundle-work-'));
 
@@ -96,7 +151,21 @@ test('buildDocsBundle produces the fixed archive layout with no media files', { 
     '---\ntitle: "Lark"\n---\n\nbody\n'
   );
   fs.writeFileSync(path.join(repoRoot, 'api-reference', 'on-call.openapi.zh.json'), '{}\n');
+  fs.writeFileSync(path.join(repoRoot, 'api-reference', 'draft.openapi.zh.json'), '{}\n');
   fs.writeFileSync(path.join(repoRoot, 'api-reference', 'README.md'), 'not json\n');
+  fs.writeFileSync(
+    path.join(repoRoot, 'docs.json'),
+    JSON.stringify({
+      navigation: {
+        languages: [
+          {
+            language: 'zh',
+            tabs: [{ tab: 'API', groups: [{ group: 'On-call', openapi: 'api-reference/on-call.openapi.zh.json' }] }]
+          }
+        ]
+      }
+    })
+  );
   fs.writeFileSync(path.join(repoRoot, 'glossary.md'), '# glossary\n');
 
   const stagingDir = path.join(work, 'staging');
@@ -114,6 +183,7 @@ test('buildDocsBundle produces the fixed archive layout with no media files', { 
 
   assert.deepEqual(fs.readdirSync(extractDir).sort(), ['api-reference', 'en', 'glossary.md', 'zh']);
   assert.deepEqual(fs.readdirSync(path.join(extractDir, 'api-reference')), ['on-call.openapi.zh.json']);
+  assert.ok(!fs.existsSync(path.join(extractDir, 'api-reference', 'draft.openapi.zh.json')));
   assert.ok(fs.existsSync(path.join(extractDir, 'zh', 'INDEX.md')));
   assert.ok(fs.existsSync(path.join(extractDir, 'en', 'INDEX.md')));
   assert.ok(!fs.existsSync(path.join(extractDir, 'zh', 'on-call', 'diagram.png')));
