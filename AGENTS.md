@@ -19,7 +19,7 @@ flashduty-docs/
 ├── fd-ask.js            # Ask AI button + side panel (on when CONFIG.appKey is set; offline image: /_ask-ai.json)
 ├── style.css            # Site-wide look: color tokens, header, sidebar, links, integration grid (Mintlify loads root .css on every page)
 ├── home.css             # Home page only (zh/home, en/home)
-├── fd-nav.js            # Header rows (theme toggle, navbar links), the logo before an integration page's title, and #anchor scrolling
+├── fd-nav.js            # Integration page title logo and #anchor scroll restoration while lazy images load
 ├── fd-rum.js            # Flashcat RUM, loaded only on docs.flashduty.com
 ├── glossary.md          # zh → en terminology (the only copy; skills link to it)
 ├── .agents/skills/      # Agent skills (.claude/skills is a symlink to it)
@@ -198,26 +198,25 @@ The blog's Vale rules ([flashduty-website#253](https://github.com/flashcatcloud/
 
 ### Visual design
 
-The docs follow the look of [flashduty.com](https://www.flashduty.com): Mintlify theme v2 with the `sequoia` theme, adjusted in `style.css`. Space and background separate areas, not lines. When a visual question isn't answered here, match the website.
+The docs use Mintlify theme v2 with the `sequoia` theme, adjusted in `style.css` for Flashduty's brand tokens while keeping Sequoia's native layout skeleton (two-row header, top-right language and theme controls, structural 1px grid lines, and always-visible table of contents).
 
 | Element | Rule |
 | --- | --- |
 | Primary color | `#6161C7` in light mode. In dark mode, `#8181D5` for fills and `#9E9FFD` for text |
-| Where primary is used | Links, and the current item in the sidebar, the table of contents, and `<Tabs>`. Header tabs, cards, and code block tabs stay neutral; the start button is black (white in dark mode) |
-| Sidebar | Group titles are strong and medium weight, pages are secondary gray, and the current page is primary. The fold arrow of an open group shows on hover |
-| Header | One 56px row from 1022px up: logo, tabs, pricing and demo links, search with Ask AI, start button. The current tab has a rounded gray background. Search and Ask AI share one pill, split by a thin line, at every width. Below 1022px the theme's two-row header and menu button stay |
-| Page background | `#FAFAFB` light, `#161618` dark |
-| Lines | 8% black or 9% white. Only under the header, above the footer, between home page sections, and inside tables, cards, and parameter lists. No vertical frame lines and no hatching |
-| Table of contents | Short dashes on the right, which open into the full list on hover or keyboard focus. The pin next to its title keeps the full list open, and the browser remembers the choice. Touch screens always show the full list |
-| Language and theme | At the foot of the sidebar. Pages without a sidebar and narrow screens keep them in the header |
-| Tables | Up to 5 columns, column widths follow the content. With 6 or more, columns share the width equally |
-| Corners | 8px by default, 12px for cards |
-| Cards | One surface above the page (`#FFFFFF` light, `#1C1C1F` dark), no shadow. `<Columns>` joins its cards into one box split by 1px lines, icon on the left. Linked cards show an arrow on hover. |
-| Callouts | The icon and color show the type. The automatic title ("Note", "Warning") is hidden, and so is a `title` you pass, so put the key point in the text |
-| Code blocks | The header bar appears only when the block has a file name or tabs |
+| Where primary is used | Links, active header tab underline, card icons, and the current item in the sidebar, the table of contents, and `<Tabs>`. The start button is black (white in dark mode) |
+| Sidebar | Group titles are strong and medium weight, pages are secondary gray, and the current page has a 10% primary tint |
+| Header | Sequoia's native two-row header from 1022px up: top row holds logo, centered Search + Ask AI bar, start button, and theme toggle; second row holds tabs on the left and Pricing / Talk to us / language menu on the right, with internal cell vertical dividers hidden so nothing misaligns against the sidebar or TOC rails. Below 1022px the mobile header and menu button stay |
+| Page background | `#FAFAFB` light, `#161618` dark (kept in sync between `docs.json` and `style.css`) |
+| Lines | 8% black or 9% white (`--stroke-main-base`), keeping Sequoia's 1px structural frame lines while hiding decorative corner dots |
+| Table of contents | Sequoia's native always-visible right-hand table of contents |
+| Language and theme | Top-right header across all desktop pages (language menu with label in the second row, theme toggle in the top row) and in the mobile menu on narrow screens |
+| Tables | Up to 5 columns, column widths follow the content (`min-width: 4.5rem`). With 6 or more, columns share the width equally. Muted 12px headers and 5% row dividers |
+| Corners | 8px base (`--mint-border-radius`) |
+| Cards, accordions, code blocks | Mintlify Sequoia native defaults (avoid overriding built-in component layouts) |
+| Callouts | Mintlify native defaults (supports explicit `title` props); titleless `<Callout>` body text stays regular weight (400) |
 | Fonts | Inter for all Latin text, set in `docs.json`. Chinese page titles (H1 and the home title) use condensed Glow Sans SC; all other Chinese text, H2 included, uses the system font. Bold is always weight 500, headings and `**strong**` included; do not use 600 or above |
-| Layout | 84rem maximum width, centered. The page header, the article, and the previous / next links share the same left and right edges |
-| Links in body text | Primary color, 60% opacity on hover, and an arrow icon that `style.css` adds. Don't type an arrow after a link |
+| Layout | 90rem maximum width, centered |
+| Links in body text | Primary color with subtle underline and 72% opacity on hover; no icon on internal links, external links use Mintlify's default external arrow. Linked inline `<code>` renders as a tinted pill without an underline below it |
 | Logos | On a white tile, in both light and dark mode |
 
 When you change styles:
@@ -225,7 +224,6 @@ When you change styles:
 - Use the CSS variables (`--text-main-*`, `--text-brand-base`, `--surface-*`, `--stroke-*`) instead of fixed colors, so dark mode follows.
 - Select elements by `data-layout-item` or `data-component-item`. Mintlify's class names change between releases.
 - Mintlify's own `!important` utilities sit in a CSS layer and win over `!important` in `style.css`. If a background color won't apply, paint it with `background-image`.
-- After adding or renaming a header tab, check the header at 1022px in English, where it has the least room.
 - Mintlify re-renders the header on navigation. Scripts that add elements (`fd-nav.js`, `fd-ask.js`) must put them back and must not add them twice.
 - Don't nest CSS rules (`&`). Browsers older than Chrome 112, Safari 16.5 and Firefox 117 drop them.
 - Don't write inline styles or per-page CSS in `.mdx` files. The exceptions are the home page (`home.css`) and the logo URL on integration tiles.

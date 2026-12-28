@@ -179,7 +179,7 @@ The setup guide automatically fills in the real `TOKEN` and `URL`. The examples 
 
     The installer also downloads the Git Bash the Runner needs to run commands (PortableGit, fetched from a mainland-China mirror and verified by SHA-256 before it is unpacked). It installs its own copy even when Git is already present, and the Runner uses that copy to execute the commands the Agent sends. The program goes into the per-user directory `%LOCALAPPDATA%\flashduty-runner` and needs no administrator rights; the installer registers an autostart entry for the current user and starts the Runner right away. The log is `%LOCALAPPDATA%\flashduty-runner\runner.log`. Both Windows x64 and ARM64 are supported.
 
-    Running the same command again upgrades and restarts the Runner. To pin a version, set `$env:FLASHDUTY_RUNNER_VERSION='v0.1.52'` before running it. To opt out of automatic upgrades, write `FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true` into `%LOCALAPPDATA%\flashduty-runner\runner.env`. The script picks up the Windows system proxy settings on its own; with only a PAC script configured the Runner cannot use it, so write `HTTPS_PROXY` into the same `runner.env`.
+    Running the same command again upgrades and restarts the Runner. To pin a version, set `$env:FLASHDUTY_RUNNER_VERSION='v0.1.56'` before running it. To opt out of automatic upgrades, write `FLASHDUTY_RUNNER_DISABLE_AUTO_UPDATE=true` into `%LOCALAPPDATA%\flashduty-runner\runner.env`. The script picks up the Windows system proxy settings on its own; with only a PAC script configured the Runner cannot use it, so write `HTTPS_PROXY` into the same `runner.env`.
 
     Security software on corporate PCs (Defender, 360, QiAnXin Tianqing, and similar) may block the install or the Runner. Allow it by fingerprint instead of turning the software off: run `Get-FileHash "$env:LOCALAPPDATA\flashduty-runner\flashduty-runner.exe"` in PowerShell and give the SHA256 value to IT. If an AppLocker or application control policy blocks programs in the user profile, ask IT to allow `%LOCALAPPDATA%\flashduty-runner` (including the `git` subfolder). If the corporate network requires a proxy or has an egress allowlist, IT must also allow port 443 to the control-connection host, the install-script and release-download hosts, and `cdn.npmmirror.com`, the mirror the Git Bash archive comes from.
   </Tab>
@@ -304,6 +304,34 @@ curl -fsSL https://static.flashduty.com/flashduty-runner/install.sh | \
 Only set `RUN_AS` when the Runner truly needs that user's local credentials or group membership. Otherwise, prefer the default `flashduty` user.
 </Warning>
 
+### Running several Runners on one machine
+
+One machine can run several self-hosted Runners at once. Create a separate self-hosted Environment in the console for each Runner, each with its own Token, then add `--name <name>` to the install script (equivalent to the `NAME` environment variable) to install a named instance alongside the default one:
+
+```bash
+curl -fsSL https://static.flashduty.com/flashduty-runner/install.sh | \
+  sudo TOKEN=<your-token> \
+  URL=<connect-url> \
+  bash -s -- --name ops
+```
+
+The name may only contain lowercase letters, digits, and `-`, must start with a letter or digit, and is at most 31 characters. The default instance (no `--name`) keeps its paths; a named instance suffixes every path with `-<name>`:
+
+| Item | Default instance | Named instance `--name ops` |
+|---|---|---|
+| systemd service | `flashduty-runner.service` | `flashduty-runner-ops.service` |
+| Config directory (holds the `env` file) | `/etc/flashduty-runner/` | `/etc/flashduty-runner-ops/` |
+| State directory | `/var/lib/flashduty-runner/` | `/var/lib/flashduty-runner-ops/` |
+| Command | `/usr/local/bin/flashduty-runner` | `/usr/local/bin/flashduty-runner-ops` |
+
+Each instance has its own binary, so a self-update pushed by the platform replaces only that instance's version and leaves the other instances on the host alone. The [Linux service user](#linux-service-user) and the install script's install lock are shared, so every instance on a machine runs as the same `flashduty` user by default.
+
+Re-running the install script against an **existing** instance with a different Token or URL is refused with exit code 7, and the refusal happens before anything is downloaded, stopped, or written: the error names the instance and prints the stored URL, but never prints any Token. You have two options — install under another `--name`, or pass `--replace` (equivalent to the `REPLACE=1` environment variable) to overwrite that instance deliberately. A re-run whose Token and URL are unchanged is handled as an ordinary upgrade.
+
+`--name` cannot be combined with `--user` (the per-user macOS install).
+
+To check a named instance's status and logs, use `systemctl status flashduty-runner-ops` and `journalctl -u flashduty-runner-ops`. Uninstalling also acts on one instance at a time: `--uninstall --name ops` removes only that instance and keeps its config; `--purge --name ops` also deletes that instance's config and state, but keeps the `flashduty` service user while other Runner instances remain on the host.
+
 ### Token, upgrades, and uninstall
 
 The Token is the only credential a Runner uses to connect to AI SRE. It is written into the install command or environment variables. View it only when installing, upgrading, or debugging the connection, and do not share it. If you suspect a leak, delete the Environment and create a new one.
@@ -329,7 +357,7 @@ To pin a specific version, add `--version <tag>` to the install command (equival
 
 Uninstall commands are also in the setup guide, and differ by installation method:
 
-- **Linux (systemd) / manual install**: the install script's `--uninstall` flag (removes the service while preserving config) and `--purge` flag (removes config and data).
+- **Linux (systemd) / manual install**: the install script's `--uninstall` flag (removes the service while preserving config) and `--purge` flag (removes config and data). Both act on one instance only — the default instance, or the one named by `--name <name>` (see [Running several Runners on one machine](#running-several-runners-on-one-machine)).
 - **macOS install**: the install script with `--user --uninstall` (stops the Runner and keeps its config) or `--user --purge` (also removes config and workspace), without sudo.
 - **Windows install**: in PowerShell, run `$env:FLASHDUTY_RUNNER_UNINSTALL='1'; irm https://static.flashduty.com/flashduty-runner/install.ps1 | iex` — stops the Runner and removes the program, the autostart entry, and the workspace data.
 - **Docker install**: uninstall with a container command; the install script's flags don't apply. `docker rm -f flashduty-runner` removes the container and keeps the `/var/flashduty/workspace` data. `docker rm -f flashduty-runner && rm -rf /var/flashduty/workspace` removes everything, including the workspace data.
