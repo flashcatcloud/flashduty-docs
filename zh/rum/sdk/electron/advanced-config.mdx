@@ -45,6 +45,7 @@ if (!initialized) {
 | `correctPrewarmedViewTimings` | `boolean` | 否 | `true` | 校正预创建隐藏窗口的 FCP / LCP |
 | `normalizeStackPaths` | `boolean` | 否 | `true` | 将应用目录中的错误栈路径归一化为稳定的 `app:///` 路径 |
 | `normalizeStackPath` | `(path: string) => string \| undefined` | 否 | — | 自定义单个栈帧的路径映射 |
+| `beforeSend` | `(event: BeforeSendEvent) => boolean \| void` | 否 | — | 上报前修改或丢弃主进程事件。见[修改或过滤主进程事件](#修改或过滤主进程事件)，SDK 0.6.0 起 |
 
 `init()` 返回 `false` 表示配置校验失败。SDK 会在主进程控制台输出具体原因，并且不会开始采集，但不会阻止应用继续启动。
 
@@ -80,7 +81,7 @@ await init({
 - 会话首次报错后，暂存内容与错误一起在数秒内上报，之后该会话像普通采集的会话一样持续上报。
 - 应用可能即将退出时（主进程未捕获异常、`before-quit`、`will-quit` 与进程 `exit` 事件），已经触发补采的内容会先写入磁盘，下次启动再上传。主进程未捕获异常要被计入，应用自己的 `uncaughtException` 监听器需在 `await init(...)` 完成之后注册。
 - 没有报错就结束的会话整体丢弃，退出应用时也不会上传。
-- 只有应用自身的错误会触发补采：被渲染进程 `beforeSend` 丢弃的错误、SDK 自身上报的错误不计入。原生崩溃同样计入，会在下次启动时随崩溃所在的 view 一起上报。
+- 只有应用自身的错误会触发补采：被 `beforeSend` 丢弃的错误（主进程或渲染进程）、SDK 自身上报的错误不计入。原生崩溃同样计入，会在下次启动时随崩溃所在的 view 一起上报。
 
 被补采的会话上报的会话采样率为 `0`，并在 view 上带 `session.sampled_for_error: true` 标记，按自身计数、不会按采样率放大。筛选方式见[数据查询语法指南](/zh/rum/explorer/data-query)中的 `session_sampled_for_error`。
 
@@ -286,6 +287,53 @@ stopSession();
 ```
 
 当前会话会立即结束。下一次有效的界面输入会创建新会话。
+
+## 修改或过滤主进程事件
+
+使用 `beforeSend` 在主进程事件写入磁盘和上报之前脱敏或过滤。需要 SDK 0.6.0 及以上。
+
+```ts main.ts
+import { init, type BeforeSendEvent } from '@flashcatcloud/electron-sdk';
+
+function beforeSend(event: BeforeSendEvent) {
+  if (event.type === 'resource') {
+    try {
+      const url = new URL(event.resource.url);
+      url.searchParams.delete('token');
+      event.resource.url = url.toString();
+    } catch {
+      return false; // 脱敏失败时丢弃该事件
+    }
+  }
+  if (event.type === 'error') {
+    event.error.message = event.error.message.replace(/token=[^&\s]+/g, 'token=***');
+  }
+  return true;
+}
+
+await init({
+  // 其余配置
+  beforeSend,
+});
+```
+
+返回 `false` 丢弃事件，返回 `true` 或不返回值则保留事件和修改。
+
+| 事件 | 可修改的字段 | 可丢弃 |
+|---|---|---|
+| `view` | `view.name`、`view.url`、`service`、`version` | 否 |
+| `resource` | `resource.url`、`view.name`、`view.url`、`service`、`version` | 是 |
+| `error` | `error.message`、`view.name`、`view.url`、`service`、`version`；非崩溃错误还可以修改 `error.stack`、`error.fingerprint` | 是 |
+| `vital`（自定义操作） | `vital.name`、`view.name`、`view.url` | 是 |
+
+- 对其他字段的修改不生效。把字段设为 `null`、`undefined` 或删除它，也会保留原值。
+- 回调是同步的，不等待 Promise。
+- 原生崩溃在下次启动补报时才经过 `beforeSend`，使用那次启动时的回调。
+- 渲染进程事件不经过这个回调，请在渲染进程的 Browser SDK 中单独配置 `beforeSend`。
+
+<Warning>
+回调抛出异常时，事件仍会上报，可能带有未脱敏的内容。请在回调中捕获异常，并在脱敏失败时返回 `false`。
+</Warning>
 
 ## 预创建窗口的性能指标
 
