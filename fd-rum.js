@@ -4,11 +4,14 @@
 // Mintlify preview deployments) never load it.
 (() => {
   if (location.hostname !== 'docs.flashduty.com' || window.FC_RUM) return;
-  const SDK = 'https://static.flashduty.com/browser-sdk/latest/flashcat-rum.js';
+  const SDK = 'https://static.flashduty.com/browser-sdk/v0.8.3/flashcat-rum.js';
+  const SDK_SRI = 'sha384-Jwoh325puMTcYYlGpE+eigRrSOIMPXjE52MfClfncBh1Q41/TC6HsfIB8wlQfjnE';
   const rum = (window.FC_RUM = { q: [], onReady(c) { this.q.push(c); } });
   const script = document.createElement('script');
   script.async = true;
   script.src = SDK;
+  script.integrity = SDK_SRI;
+  script.crossOrigin = 'anonymous';
   document.head.appendChild(script);
   rum.onReady(() => {
     window.FC_RUM.init({
