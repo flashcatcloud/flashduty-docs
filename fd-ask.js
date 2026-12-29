@@ -18,6 +18,11 @@
     // Versioned folder; files there never change.
     assets: 'https://static.flashduty.com/docs-ask-ai/49ddab2624fb/',
   };
+  const ASSETS_SRI = {
+    'react.production.min.js': 'sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z',
+    'react-dom.production.min.js': 'sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1',
+    'ai-assistant.umd.cjs': 'sha384-xwv9O1ge/ZWgaxRxRE1qsRGAcb4n8EKYzy9aAnWuG6KEHaLGXNXR/xK3pmAD4JgR',
+  };
 
   const TEXT = {
     zh: {
@@ -48,15 +53,42 @@
 @media (width < 63.875rem){.fda-btn{width:32px;padding:0;justify-content:center;background:transparent;box-shadow:none;border-radius:8px}.fda-btn span{display:none}[data-layout-item="search-entry"]:has(+ .fda-btn){border-radius:8px}}`;
   document.head.appendChild(style);
 
+  // Accept a same-origin root-relative path or an https:// URL (plus http://
+  // when the docs themselves are served over plain HTTP in offline deployments).
+  function isSafeUrl(raw) {
+    if (typeof raw !== 'string' || !raw || raw !== raw.trim()) return false;
+    if (/[\u0000-\u001f\u007f\\]/.test(raw)) return false;
+    if (raw.startsWith('/')) {
+      if (raw.startsWith('//') || /[?#]/.test(raw)) return false;
+      try {
+        return new URL(raw, location.href).origin === location.origin;
+      } catch {
+        return false;
+      }
+    }
+    if (!/^https?:\/\//i.test(raw)) return false;
+    let u;
+    try { u = new URL(raw); } catch { return false; }
+    if (u.username || u.password || u.search || u.hash) return false;
+    return u.protocol === 'https:' || (u.protocol === 'http:' && location.protocol === 'http:');
+  }
+
+  function validateConfig(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (typeof raw.appKey !== 'string' || !raw.appKey) return null;
+    if (!isSafeUrl(raw.baseUrl) || !isSafeUrl(raw.assets)) return null;
+    return { baseUrl: raw.baseUrl, appKey: raw.appKey, assets: raw.assets };
+  }
+
   let config;
   async function resolveConfig() {
     if (config !== undefined) return config;
     if (MODE === 'online') {
-      config = CONFIG.appKey ? CONFIG : null;
+      config = validateConfig(CONFIG);
     } else {
       try {
         const r = await fetch('/_ask-ai.json', { cache: 'no-store' });
-        config = r.ok ? await r.json() : null;
+        config = r.ok ? validateConfig(await r.json()) : null;
       } catch {
         config = null;
       }
@@ -64,10 +96,14 @@
     return config;
   }
 
-  function loadScript(src) {
+  function loadScript(src, integrity) {
     return new Promise((resolve, reject) => {
       const s = document.createElement('script');
       s.src = src;
+      if (integrity) {
+        s.integrity = integrity;
+        s.crossOrigin = 'anonymous';
+      }
       s.onload = resolve;
       s.onerror = () => reject(new Error('failed to load ' + src));
       document.head.appendChild(s);
@@ -142,9 +178,11 @@
       loading = (async () => {
         window.process = window.process || { env: { NODE_ENV: 'production' } };
         const base = config.assets.replace(/\/?$/, '/');
-        if (!window.React) await loadScript(base + 'react.production.min.js');
-        if (!window.ReactDOM) await loadScript(base + 'react-dom.production.min.js');
-        if (!window.FlashcatAI) await loadScript(base + 'ai-assistant.umd.cjs');
+        const pinned = new URL(base, location.href).href === CONFIG.assets;
+        const sri = (name) => (pinned ? ASSETS_SRI[name] : '');
+        if (!window.React) await loadScript(base + 'react.production.min.js', sri('react.production.min.js'));
+        if (!window.ReactDOM) await loadScript(base + 'react-dom.production.min.js', sri('react-dom.production.min.js'));
+        if (!window.FlashcatAI) await loadScript(base + 'ai-assistant.umd.cjs', sri('ai-assistant.umd.cjs'));
         // The header's parent is the flex column that holds the whole page; giving
         // it a right margin makes room for the panel instead of covering the page.
         const page = (document.querySelector('[data-layout-item="header"]') || document.body).parentElement;
