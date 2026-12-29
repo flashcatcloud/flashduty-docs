@@ -58,7 +58,6 @@ HarmonyOS SDK 在其他平台需要额外关闭的几项上天然没有开销，
 
 | 能力 | 其他平台 | HarmonyOS SDK |
 |------|----------|---------------|
-| 长任务追踪 | Android / iOS 默认开启 | 不产生 `long_task` 事件 |
 | SDK 内部遥测 | Android / iOS 默认 20% 采样 | 无内部遥测上报 |
 | 用户交互追踪 | Android / iOS 默认开启，需显式关闭 | `setTrackUserInteractions` 默认即为 `false` |
 | 上报压缩 | Web 需显式开启 | body 超过 512 字符时自动压缩，不可配 |
@@ -147,9 +146,11 @@ FlashcatRum.enable(
 | `new RumConfigurationBuilder(applicationId)` | string | 必填 | RUM 应用 ID，写入 `application.id` |
 | `setSessionSampleRate(rate)` | number | `100` | 会话采样率，取值范围按百分比理解；`100` 表示全部采集，`0` 表示不采集事件 |
 | `setTrackUserInteractions(enabled)` | boolean | `false` | 控制是否自动把点击记录为 tap action（需要 SDK 0.9.4 及以上），以及 `FlashcatRum.trackTap()` 是否生效 |
-| `setTrackNavigation(enabled)` | boolean | `false` | 控制 SDK 是否注册 ArkUI `routerPageUpdate` 监听，把 `router` 页面记录为视图 |
+| `setTrackNavigation(enabled)` | boolean | `false` | 控制是否自动把 `router` 页面记录为视图；SDK 0.10.2 及以上还包括 `Navigation` 的目标页（`NavDestination`） |
 | `setTrackNetworkRequests(enabled)` | boolean | `false` | 控制 Trace 发布的网络生命周期是否转换为 RUM resource |
 | `setTrackErrors(enabled)` | boolean | `true` | 控制是否**自动**采集未捕获错误和未处理的 Promise rejection |
+| `trackLongTasks(thresholdMs)` | number | `100` | 主线程任务超过该毫秒数时上报 `long_task` 事件，`0` 关闭，见[长任务](/zh/rum/sdk/harmony/data-collection#long-task)。需要 SDK 0.9.0 及以上 |
+| `setSessionReplayOnError(enabled)` | boolean | `false` | 保留出错会话的回放，不受录制比例限制，见[会话重放 SDK 配置](/zh/rum/session-replay/sdk-config#harmonyos-on-error)。需要 SDK 0.10.2 及以上 |
 | `setEventMapper(mapper)` | function | `null` | 在事件写入磁盘前修改或丢弃 view、action、error、resource 事件 |
 | `setVitalsUpdateFrequency(frequency)` | `VitalsUpdateFrequency` | `VitalsUpdateFrequency.AVERAGE` | [页面性能指标](/zh/rum/sdk/harmony/data-collection#view-vitals)的内存和 CPU 采样周期：`FREQUENT` 100 毫秒 / `AVERAGE` 500 毫秒 / `RARE` 1 秒。`NEVER` 关闭内存、CPU 和帧的全部采集，不影响应用启动耗时。需要 SDK 0.8.0 及以上 |
 
@@ -383,7 +384,6 @@ FlashcatCrash.enable(
 | `setCrashLoopThreshold(threshold)` | number | `3` | 滚动窗口内第 N 次崩溃禁止再次重启，最多允许 N-1 次恢复重启；小于 `1` 的值按 `1` 处理 |
 | `setCrashLoopWindowMs(windowMs)` | number | `60000` | 统计可恢复崩溃的滚动窗口，单位为毫秒；小于 `1` 的值按 `1` 处理 |
 | `setCrashLoopCooldownMs(cooldownMs)` | number | `300000` | 已触发保护后，重置持久化记录所需的无崩溃时长，单位为毫秒；小于 `1` 的值按 `1` 处理 |
-| `setTrackMainThreadJank(enabled)` | boolean | `true` | 把系统上报的[主线程卡顿](/zh/rum/sdk/harmony/data-collection#main-thread-jank)作为非崩溃 error 上报。API 15 及以上的设备上，SDK 会设置进程级的卡顿采样配置（只采调用栈，每个进程最多 3 次），可能覆盖应用自己的设置。需要 SDK 0.8.0 及以上 |
 
 <Warning>
 默认策略 `REPORT_THEN_EXIT` 会在未捕获 ArkTS 异常后退出进程。如需让应用继续运行，请显式设置 `JsCrashPolicy.REPORT_AND_CONTINUE`（崩溃仍计入崩溃率）或 `JsCrashPolicy.OBSERVE_ONLY`（不计入崩溃），并确认保留受损进程符合您的业务预期。
@@ -401,7 +401,7 @@ SDK 会同步持久化崩溃记录，检查持久化的崩溃循环保护，然�
 
 ### `REPORT_AND_CONTINUE`
 
-需要 SDK 0.7.2 及以上。SDK 会把异常作为崩溃（`error.is_crash: true`）实时上报到当前会话，计入该 view 的崩溃数，然后让进程继续运行。该策略不会退出或重启进程，也不写入待处理崩溃记录，下次启动不会回放。
+需要 SDK 0.7.2 及以上。SDK 会把异常作为崩溃（`error.is_crash: true`）实时上报到当前会话，计入该 view 的崩溃数，然后让进程继续运行。SDK 0.10.2 及以上会给这类崩溃带上属性 `crash.kept_alive: true`，可用来和真正导致应用退出的崩溃区分。该策略不会退出或重启进程，也不写入待处理崩溃记录，下次启动不会回放。
 
 该策略不受 `setTrackErrors(false)` 影响。同一次异常随后产生的 `hiAppEvent.APP_CRASH` 不会重复上报。
 
@@ -447,7 +447,6 @@ export default class EntryAbility extends UIAbility {
 | TaskPool 或 Worker 抛出异常 | 不会到达 error observer，不会导致宿主进程退出，不属于崩溃策略覆盖范围 |
 | Native C/C++ 信号崩溃 | JS 崩溃策略无法阻止或重启；仅在后续启动时通过 `hiAppEvent.APP_CRASH` 采集 |
 | `APP_FREEZE` | 仅通过 `hiAppEvent.APP_FREEZE` 在后续启动时采集；应用在后台时系统不产生该事件 |
-| 主线程卡顿 | 进程存活时通过 `hiAppEvent.MAIN_THREAD_JANK` 实时采集，作为非崩溃 error 上报 |
 
 <Warning>
 请在 `Flashcat.initialize()` 后尽早启用 RUM 和 Crash。JS 崩溃策略的传递不依赖启用顺序：Crash 会把策略推送给 RUM，RUM 启动时也会主动读取策略，因此先启用任一模块都能激活策略。仍建议先调用 `FlashcatRum.enable()`，再调用 `FlashcatCrash.enable()`，以便立即回放上一次启动留下的待处理崩溃记录。Crash 事件需要通过 RUM 管道发布。
