@@ -39,6 +39,9 @@ consolidated) and fails on:
   live-secret-or-webhook  spec files must not contain real IM bot webhook URLs,
                        verify tokens, Flashduty 32-35 char keys, or cloud/VCS
                        credentials; use clearly synthetic placeholders instead
+  non-synthetic-example  example RUM application IDs/names and entity IDs must
+                       use clearly synthetic placeholders rather than real
+                       generated identifiers or internal product names
 
 Usage:
   python3 scripts/lint_openapi.py            # lint all spec files, exit 1 on violations
@@ -164,6 +167,69 @@ CLOUD_OR_VCS_SECRET_CHECKS = [
     ("GitHub token", re.compile(r"\bgh[pousr]_[0-9A-Za-z]{20,}\b")),
     ("private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 ]
+SHORT_UUID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
+INTERNAL_APP_NAME_RE = re.compile(r"\b(?:flashcat|flashduty)\b", re.I)
+SYNTHETIC_INT_ID_RE = re.compile(
+    r"^(?:[1-9]0{5,}\d{1,4}|(\d)\1{11,}|1234567890\d*)$"
+)
+ENTITY_ID_FIELDS = {
+    "account_id",
+    "added_assignee_ids",
+    "already_linked_person_ids",
+    "assignee_id",
+    "assignee_ids",
+    "author_ids",
+    "change_id",
+    "channel_id",
+    "channel_ids",
+    "closer_id",
+    "converted_by",
+    "create_by",
+    "created_by",
+    "creator_id",
+    "data_source_id",
+    "group_id",
+    "integration_id",
+    "integration_ids",
+    "member_id",
+    "member_ids",
+    "new_linked_person_ids",
+    "no_contact_person_ids",
+    "page_id",
+    "person_id",
+    "person_ids",
+    "responder_id",
+    "responder_ids",
+    "schedule_id",
+    "schedule_ids",
+    "scope_id",
+    "shared_by",
+    "target_page_id",
+    "team_id",
+    "team_ids",
+    "unmatched_person_ids",
+    "update_by",
+    "updated_by",
+}
+
+
+def is_real_looking_short_uuid(value: str) -> bool:
+    """Return True when value looks like a generated 22-char base62 short UUID."""
+    s = value.strip()
+    if not SHORT_UUID_RE.match(s) or is_placeholder_secret(s):
+        return False
+    return (
+        any(c.islower() for c in s)
+        and any(c.isupper() for c in s)
+        and any(c.isdigit() for c in s)
+    )
+
+
+def is_placeholder_int_id(value: int) -> bool:
+    """Return True when a numeric entity ID is small or clearly synthetic."""
+    if value < 100_000_000_000:
+        return True
+    return bool(SYNTHETIC_INT_ID_RE.match(str(value)))
 
 
 def is_placeholder_secret(value: str) -> bool:
@@ -247,11 +313,23 @@ def lint_secrets(node, file, rep, where="$"):
                         f"contains real-looking {bot_type} bot token; use a synthetic placeholder",
                     )
 
+        # Catch real-looking short-UUID IDs nested under {"application": {"id": "..."}}
+        app_obj = node.get("application")
+        if isinstance(app_obj, dict):
+            app_id = app_obj.get("id")
+            if isinstance(app_id, str) and is_real_looking_short_uuid(app_id):
+                rep.add(
+                    file,
+                    "non-synthetic-example",
+                    f"{where}.application.id",
+                    "contains real-looking RUM application ID; use a synthetic placeholder such as 'example-app-id-001'",
+                )
+
         for k, v in node.items():
             child_where = f"{where}.{k}"
+            kl = k.lower()
             if isinstance(v, str):
                 _check_string_for_secrets(v, file, child_where, rep)
-                kl = k.lower()
                 if kl == "verify_token" and not is_placeholder_secret(v):
                     rep.add(
                         file,
@@ -270,7 +348,63 @@ def lint_secrets(node, file, rep, where="$"):
                             child_where,
                             f"contains real-looking 32-35 char key in {k!r}; use a synthetic placeholder",
                         )
-            elif isinstance(v, (dict, list)):
+                elif kl == "application_id" and is_real_looking_short_uuid(v):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        "contains real-looking RUM application ID; use a synthetic placeholder such as 'example-app-id-001'",
+                    )
+                elif kl == "application_name" and INTERNAL_APP_NAME_RE.search(v):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        "contains internal product/brand name in application_name; use a generic placeholder such as 'my-web-app'",
+                    )
+                elif kl in ENTITY_ID_FIELDS and v.strip().isdigit() and not is_placeholder_int_id(int(v.strip())):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                    )
+            elif isinstance(v, int) and not isinstance(v, bool):
+                if kl in ENTITY_ID_FIELDS and not is_placeholder_int_id(v):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                    )
+            elif isinstance(v, list):
+                if kl == "application_ids":
+                    for i, item in enumerate(v):
+                        if isinstance(item, str) and is_real_looking_short_uuid(item):
+                            rep.add(
+                                file,
+                                "non-synthetic-example",
+                                f"{child_where}[{i}]",
+                                "contains real-looking RUM application ID; use a synthetic placeholder such as 'example-app-id-001'",
+                            )
+                elif kl in ENTITY_ID_FIELDS:
+                    for i, item in enumerate(v):
+                        if isinstance(item, int) and not isinstance(item, bool) and not is_placeholder_int_id(item):
+                            rep.add(
+                                file,
+                                "non-synthetic-example",
+                                f"{child_where}[{i}]",
+                                f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                            )
+                        elif isinstance(item, str) and item.strip().isdigit() and not is_placeholder_int_id(int(item.strip())):
+                            rep.add(
+                                file,
+                                "non-synthetic-example",
+                                f"{child_where}[{i}]",
+                                f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                            )
+                lint_secrets(v, file, rep, child_where)
+            elif isinstance(v, dict):
                 lint_secrets(v, file, rep, child_where)
     elif isinstance(node, list):
         for i, v in enumerate(node):

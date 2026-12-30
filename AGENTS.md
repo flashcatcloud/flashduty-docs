@@ -31,7 +31,7 @@ flashduty-docs/
 
 `flashduty-docs` is a **public** repository. Every commit, PR, OpenAPI spec, doc page, and example is publicly visible and permanent:
 
-- **Synthetic placeholders only**: Never commit real IM bot webhook URLs (Feishu/Lark, DingTalk, WeCom, Zoom, Slack, Teams, Discord, Telegram), verify tokens, Flashduty API/integration/client keys, or cloud/VCS credentials in OpenAPI specs, docs, or examples. Use clearly synthetic values such as `00000000-0000-0000-0000-000000000000`, `0123456789abcdef0123456789abcdef100`, or `example-verify-token`.
+- **Synthetic placeholders only**: Never commit real IM bot webhook URLs (Feishu/Lark, DingTalk, WeCom, Zoom, Slack, Teams, Discord, Telegram), verify tokens, Flashduty API/integration/client keys, cloud/VCS credentials, real RUM application IDs or internal app names, or real account/member/resource numeric IDs in OpenAPI specs, docs, or examples. Use clearly synthetic values such as `00000000-0000-0000-0000-000000000000`, `0123456789abcdef0123456789abcdef100`, `example-verify-token`, `example-app-id-001`, `my-web-app`, and `1000000000001`.
 - **Register every published OpenAPI spec in `docs.json`**: Do not keep unreferenced or draft OpenAPI files under `api-reference/`. The offline docs bundle (`integration-docs/scripts/build-docs-bundle.mjs`) packages only specs referenced in `docs.json`.
 - **Pass the OpenAPI secret lint check**: Every PR touching `api-reference/` or OpenAPI tooling must pass `python3 scripts/lint_openapi.py` and `python3 -m unittest tests/test_lint_openapi.py`.
 

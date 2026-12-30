@@ -87,6 +87,37 @@ class SecretGuardTest(unittest.TestCase):
         violations = _run_secret_lint(payload)
         self.assertEqual(violations, [])
 
+    def test_rejects_non_synthetic_rum_metadata_and_entity_ids(self):
+        payload = {
+            "application_id": "AbCdEf123456GhIjKl7890",
+            "application_ids": ["MnOpQr987654StUvWx3210"],
+            "application": {"id": "YzAbCd567890EfGhIj1234"},
+            "application_name": "flashcat-demo",
+            "created_by": 9876543210987,
+            "updated_by": 8765432109876,
+            "person_id": "7654321098765",
+            "person_ids": [6543210987654],
+        }
+        violations = _run_secret_lint(payload)
+        self.assertEqual(len(violations), 8, f"got {violations}")
+        self.assertTrue(all(v[1] == "non-synthetic-example" for v in violations))
+
+    def test_allows_synthetic_rum_metadata_and_entity_ids(self):
+        payload = {
+            "application_id": "example-app-id-001",
+            "application_ids": ["example-app-id-001", "example-app-id-002"],
+            "application": {"id": "example-app-id-001"},
+            "application_name": "my-web-app",
+            "account_id": 1000000000100,
+            "created_by": 1000000000001,
+            "updated_by": 1000000000002,
+            "person_id": "1000000000003",
+            "person_ids": [1000000000001, 80011, 42, 0],
+            "team_id": 2000000000001,
+        }
+        violations = _run_secret_lint(payload)
+        self.assertEqual(violations, [])
+
     def test_repo_specs_have_no_live_secrets(self):
         spec_files = sorted(ROOT.glob("api-reference/*.json"))
         self.assertGreater(len(spec_files), 0)
