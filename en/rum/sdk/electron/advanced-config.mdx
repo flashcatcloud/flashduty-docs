@@ -45,6 +45,7 @@ if (!initialized) {
 | `correctPrewarmedViewTimings` | `boolean` | No | `true` | Corrects FCP and LCP for pre-created hidden windows |
 | `normalizeStackPaths` | `boolean` | No | `true` | Rewrites stack paths under the application directory to stable `app:///` paths |
 | `normalizeStackPath` | `(path: string) => string \| undefined` | No | — | Custom mapping for an individual stack frame path |
+| `beforeSend` | `(event: BeforeSendEvent) => boolean \| void` | No | — | Edits or drops main-process events before they are reported. See [Edit or filter main-process events](#edit-or-filter-main-process-events). SDK 0.6.0 and later |
 
 `init()` returns `false` when validation fails. The SDK prints the reason in the main-process console and does not start collection, but it does not prevent the application from starting.
 
@@ -80,7 +81,7 @@ await init({
 - At the session's first error, what is held is uploaded together with the error within a few seconds. The session then reports like any sampled session.
 - When the application may be about to exit (an uncaught main-process exception, `before-quit`, `will-quit`, and the process `exit` event), content already released by an error is written to disk first and uploaded on the next launch. For an uncaught main-process exception to count, register your own `uncaughtException` listener after `await init(...)` completes.
 - A session that ends without an error is discarded whole, and nothing is uploaded at quit either.
-- Only errors your application reports count: an error dropped by a renderer's `beforeSend`, or one the SDK reports about itself, does not. A native crash counts too, and is reported on the next launch together with the view it happened in.
+- Only errors your application reports count: an error dropped by `beforeSend` in either the main process or a renderer, or one the SDK reports about itself, does not. A native crash counts too, and is reported on the next launch together with the view it happened in.
 
 A captured session reports a session sample rate of `0` and carries `session.sampled_for_error: true` on its views, so it is counted as itself rather than extrapolated by the sample rate. To filter these sessions, see `session_sampled_for_error` in the [data query syntax guide](/en/rum/explorer/data-query).
 
@@ -286,6 +287,53 @@ stopSession();
 ```
 
 The current session ends immediately. The next valid UI input creates a new session.
+
+## Edit or filter main-process events
+
+Use `beforeSend` to redact or filter main-process events before they are written to disk and reported. Requires SDK 0.6.0 or later.
+
+```ts main.ts
+import { init, type BeforeSendEvent } from '@flashcatcloud/electron-sdk';
+
+function beforeSend(event: BeforeSendEvent) {
+  if (event.type === 'resource') {
+    try {
+      const url = new URL(event.resource.url);
+      url.searchParams.delete('token');
+      event.resource.url = url.toString();
+    } catch {
+      return false; // Drop the event when redaction fails
+    }
+  }
+  if (event.type === 'error') {
+    event.error.message = event.error.message.replace(/token=[^&\s]+/g, 'token=***');
+  }
+  return true;
+}
+
+await init({
+  // Your other options
+  beforeSend,
+});
+```
+
+Return `false` to drop the event. Return `true` or nothing to keep it with your edits.
+
+| Event | Fields you can edit | Can be dropped |
+|---|---|---|
+| `view` | `view.name`, `view.url`, `service`, `version` | No |
+| `resource` | `resource.url`, `view.name`, `view.url`, `service`, `version` | Yes |
+| `error` | `error.message`, `view.name`, `view.url`, `service`, `version`; for errors that are not crashes, also `error.stack` and `error.fingerprint` | Yes |
+| `vital` (custom operations) | `vital.name`, `view.name`, `view.url` | Yes |
+
+- Edits to any other field have no effect. Setting a field to `null` or `undefined`, or deleting it, keeps the original value.
+- The callback is synchronous. Promises are not awaited.
+- A native crash goes through `beforeSend` when it is reported on the next launch, using the callback of that launch.
+- Renderer events do not go through this callback. Configure `beforeSend` in the renderer's Browser SDK separately.
+
+<Warning>
+If the callback throws, the event is still reported and may contain unredacted content. Catch exceptions in the callback and return `false` when redaction fails.
+</Warning>
 
 ## Performance metrics for pre-created windows
 
