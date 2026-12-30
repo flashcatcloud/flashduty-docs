@@ -178,7 +178,7 @@ list_index_docs() {
 
   while :; do
     if ! page=$(curl -sS --fail-with-body --connect-timeout 30 --max-time 60 \
-      -H "Authorization: Bearer $MEILI_API_KEY" \
+      -K "$CURL_AUTH_CONFIG" \
       "$MEILI_ENDPOINT/indexes/$MEILI_INDEX/documents?fields=id,url&limit=$LIST_PAGE_SIZE&offset=$offset"); then
       echo "Listing index documents failed: $page" >&2
       return 1
@@ -217,13 +217,13 @@ upload_batch() {
   fi
 
   local tmpfile
-  tmpfile=$(mktemp)
-  echo "$payload" > "$tmpfile"
+  tmpfile=$(mktemp "$work_dir/upload-batch.XXXXXX")
+  printf '%s\n' "$payload" > "$tmpfile"
 
   local response
   response=$(curl -sS --connect-timeout 30 --max-time 120 \
     -X POST "$MEILI_ENDPOINT/indexes/$MEILI_INDEX/documents?primaryKey=id" \
-    -H "Authorization: Bearer $MEILI_API_KEY" \
+    -K "$CURL_AUTH_CONFIG" \
     -H "Content-Type: application/json" \
     --data-binary "@$tmpfile")
   rm -f "$tmpfile"
@@ -249,13 +249,13 @@ delete_documents() {
   fi
 
   local tmpfile
-  tmpfile=$(mktemp)
-  echo "$ids_json" > "$tmpfile"
+  tmpfile=$(mktemp "$work_dir/delete-batch.XXXXXX")
+  printf '%s\n' "$ids_json" > "$tmpfile"
 
   local response
   response=$(curl -sS --connect-timeout 30 --max-time 60 \
     -X POST "$MEILI_ENDPOINT/indexes/$MEILI_INDEX/documents/delete-batch" \
-    -H "Authorization: Bearer $MEILI_API_KEY" \
+    -K "$CURL_AUTH_CONFIG" \
     -H "Content-Type: application/json" \
     --data-binary "@$tmpfile")
   rm -f "$tmpfile"
@@ -330,7 +330,28 @@ echo "Base URL: $BASE_URL"
 echo ""
 
 work_dir=$(mktemp -d)
-trap 'rm -rf "$work_dir"' EXIT
+cleanup() {
+  rm -rf "${work_dir:-}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Pass the Authorization header via a 0600 curl config file instead of CLI argv
+# so the API key is never visible in process listings.
+if [[ "$MEILI_API_KEY" == *$'\n'* || "$MEILI_API_KEY" == *$'\r'* ]]; then
+  echo "Error: MEILI_API_KEY must not contain newline characters." >&2
+  exit 1
+fi
+CURL_AUTH_CONFIG="$work_dir/curl-auth.cfg"
+(
+  umask 077
+  : > "$CURL_AUTH_CONFIG"
+  chmod 600 "$CURL_AUTH_CONFIG"
+  escaped_key="${MEILI_API_KEY//\\/\\\\}"
+  escaped_key="${escaped_key//\"/\\\"}"
+  printf 'header = "Authorization: Bearer %s"\n' "$escaped_key" > "$CURL_AUTH_CONFIG"
+)
 
 echo "Scanning all documentation files..."
 find zh en -type f \( -name "*.md" -o -name "*.mdx" \) ! -name "index.md" ! -name "index.mdx" \
