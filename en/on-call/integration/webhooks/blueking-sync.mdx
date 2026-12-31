@@ -19,7 +19,7 @@ A BlueKing callback resolves the ticket by its number within the integration. A 
 
 ## API version and submission mode
 
-Select the version that matches the API documentation provided by your BlueKing administrator. Existing integrations default to the legacy ESB API.
+Select the version under **API version** that matches the API documentation provided by your BlueKing administrator. A new integration defaults to **ITSM v4** with **Submission mode** set to **By workflow**; switch manually if you need the legacy ESB API. An integration that already has saved settings keeps its API version, and an integration saved early without a recorded version is treated as the legacy ESB API.
 
 | Setting | Legacy ESB API | ITSM v4 |
 | --- | --- | --- |
@@ -44,6 +44,15 @@ Request the following v4 resource permissions for the selected mode:
 | GET | `ticket/detail/` | Query a linked ticket's state and current steps |
 | GET | `ticket/list/` | Look up the ticket ID when a callback carries only the ticket number |
 | POST | `ticket/handle/` | Close a ticket (called when an incident closes, in bidirectional or Flashduty → BlueKing mode) |
+
+ITSM v4 also fetches candidate options for option fields through the following two endpoints. They are optional: without them, field loading and ticket creation still work, and only the **Value** column of those fields falls back to manual entry.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `data_dictionary/choice/` (relative to the v4 prefix, with query parameters `key` for the dictionary identifier and `view_type=list`) | Options for data dictionary fields |
+| POST | `/api/bk-esb/prod/v2/cc/search_business/` | Options for business fields (the CMDB business list), 200 rows per page, at most 10 pages |
+
+The CMDB business endpoint is not under the v4 prefix: its URL is the gateway host, the part of the endpoint prefix before `/api/itsmv4/`, and then `/api/bk-esb/prod/v2/cc/search_business/`, so it needs a separate grant. Options are cached for 2 minutes; reloading fields, by testing the connection again or switching the ticket service, fetches them again.
 
 Both versions use `X-Bkapi-Authorization`. Put the application credentials and username in the same JSON object; do not send `bk_username` as a separate header. The portal code defaults to `DEFAULT`; use the value provided by your administrator for other portals.
 
@@ -97,7 +106,7 @@ Saved header values are masked. Keep a mask unchanged to reuse its saved value, 
 
 ### Synchronization settings
 
-Choose a direction and the channels covered by this integration. Each integration uses one BlueKing service or v4 workflow and keeps one ticket association per incident. Create separate integrations for different services.
+Choose a direction and the channels covered by this integration. A new integration selects **Sync to BlueKing** by default, and under ITSM v4 **Auto close** is on by default. Each integration uses one BlueKing service or v4 workflow and keeps one ticket association per incident. Create separate integrations for different services.
 
 When outbound creation is enabled, choose a trigger mode:
 
@@ -108,22 +117,48 @@ Outbound-only mode does not require callback or status mappings. Inbound-only mo
 
 ## Creation field mappings
 
-Select a service before adding mappings. Target fields come from its definition, and each target field can appear only once.
+Select a service, then select **Add mapping**. The **BlueKing field** list comes from the service definition, and required fields carry a `*` after the name; each target field can appear only once. A question-mark icon next to **Value** on each row shows the type and entry rules of that BlueKing field on hover.
 
-| Incident field source | What to enter in the value / label / custom-field input |
+| Incident field source | What to enter in **Value** |
 | --- | --- |
 | Title, description, severity, resolution, incident ID | Leave empty; Flashduty reads the selected incident property |
 | Incident start time | Leave empty; Flashduty reads the incident's start time, formatted like `2026-12-09 10:30:00` |
 | Incident detail URL | Leave empty; Flashduty generates a link to the incident's detail page |
-| Constant | The literal value to write |
+| Constant | Enter a value by field type; see below |
 | Label | A label key, such as `service` |
 | Custom field | The custom field's Key, rather than its display name |
 
+For the title, description, severity, resolution, incident ID, incident start time, and incident detail URL sources, the **Value** column is read-only and shows a placeholder such as **Auto (Title)**.
+
+### Enter a value by BlueKing field type
+
+The control in **Value** changes with the type of the selected BlueKing field. For a constant source, each type takes the following input:
+
+| Field type | How to enter the value |
+| --- | --- |
+| Text, Link | Enter plain text |
+| Static select, Static multi-select, Dictionary · Select, Dictionary · Multi-select, Dynamic select · CMDB, Dynamic multi-select · CMDB, Dynamic select, Dynamic multi-select | A searchable drop-down once options are fetched, saving the option key; see below when options are unavailable |
+| Date & time | `YYYY-MM-DD HH:mm:ss`, or switch to the **Incident start time** source |
+| User | A BlueKing username (`bk_username`), not a Chinese display name |
+| Integer, Number | Integers for Integer, decimals allowed for Number |
+| Boolean | Select `true` or `false` from the drop-down |
+| Array, Object | Valid JSON, such as `["a","b"]` or `{"id":"1"}` |
+| File | The input placeholder reads **File upload is not supported**; field mapping cannot upload files, so keep file fields optional in the BlueKing workflow |
+
+### Options for option fields
+
+Option fields fetch BlueKing options when fields are loaded: data dictionary fields read the data dictionary, and CMDB business fields read the CMDB business list. Once fetched, **Value** is a searchable option drop-down for one or more options. When options are unavailable (no permission, unreachable gateway, or timeout):
+
+- Select: falls back to two inputs, **Option key** on the left and **Display name (match BlueKing)** on the right, saved as `{"key":"9","name":"..."}`; an option key alone is saved as the key itself, and a display name alone shows **Enter the option key.**
+- Multi-select: enter a JSON option array or a plain key array.
+
+Keep the display name identical to the BlueKing page, otherwise option names in the workflow audit log differ.
+
 For the legacy ESB API, Flashduty uses the incident title when `title` has no explicit mapping. In v4, map the title explicitly using the selected workflow's actual key, such as `ticket__title` or `ticket_title`; do not reuse field keys across different workflows. Map other required fields and ensure that their sources contain values when the ticket is created. Missing labels, custom fields, or empty values can cause creation to fail. Inbound-only synchronization does not require creation field mappings.
 
-V4 preserves JSON Schema field types. Enter boolean constants as `true` or `false`, and arrays or objects as valid JSON. Required nested properties must be present. BlueKing validates workflow-specific controls and custom rules.
+V4 preserves JSON Schema field types. Enter boolean constants as `true` or `false`, and arrays or objects as valid JSON. Required nested properties must be present. An option field accepts either the option key or the option name shown in BlueKing, which Flashduty converts to the option key at ticket creation; for multi-select fields, pass an array of option keys or names. BlueKing validates workflow-specific controls and custom rules.
 
-For the legacy ESB API, values are converted using the BlueKing field type. Integer and number fields require valid numeric values. String values for multiselect, checkbox, or custom-table fields must contain valid JSON, such as `["a","b"]` for a multiselect. Use actual option keys for enumerations. Severity uses the original incident value and is not automatically converted to BlueKing priority.
+For the legacy ESB API, values are converted using the BlueKing field type. Integer and number fields require valid numeric values. String values for multiselect, checkbox, or custom-table fields must contain valid JSON, such as `["a","b"]` for a multiselect. Pick enumerations from the drop-down; when you type a value, use the actual option key rather than the display name. Severity uses the original incident value and is not automatically converted to BlueKing priority.
 
 For example, map a service-name field to **Label / `service`** and an environment field to **Constant / `production`**. Both target fields must exist in the selected service.
 
@@ -216,7 +251,7 @@ Use test incidents to verify manual creation, incident creation from an unlinked
 | --- | --- |
 | Connection failure, 401, or 403 | Prefix, credentials, application resource permissions, username policy, and network access |
 | Connection passes but the service is unavailable | Whether the service is published and the user has access |
-| Required-field, type, or option errors | Current field keys, actual source values, numeric / JSON format, and enumeration keys |
+| Required-field, type, or option errors | Current field keys, actual source values, numeric / JSON format, and whether the option value is one BlueKing accepts |
 | No incident created after a callback | Whether the ticket belongs to the integration's service or workflow, whether the channel still exists, and whether the incident quota allows another incident |
 | Callback succeeds but the incident stays unchanged | Existing association, inbound direction, current node ID, and whether the node is running |
 | Completion does not close the incident | Configured completion action and a queryable positive approval result; payload claims are insufficient |
