@@ -27,6 +27,14 @@ flashduty-docs/
 └── logo/ images/
 ```
 
+## Public repository hygiene
+
+`flashduty-docs` is a **public** repository. Every commit, PR, OpenAPI spec, doc page, and example is publicly visible and permanent:
+
+- **Synthetic placeholders only**: Never commit real IM bot webhook URLs (Feishu/Lark, DingTalk, WeCom, Zoom, Slack, Teams, Discord, Telegram), verify tokens, Flashduty API/integration/client keys, cloud/VCS credentials, real RUM application IDs or internal app names, or real account/member/resource numeric IDs in OpenAPI specs, docs, or examples. Use clearly synthetic values such as `00000000-0000-0000-0000-000000000000`, `0123456789abcdef0123456789abcdef100`, `example-verify-token`, `example-app-id-001`, `my-web-app`, and `1000000000001`.
+- **Register every published OpenAPI spec in `docs.json`**: Do not keep unreferenced or draft OpenAPI files under `api-reference/`. The offline docs bundle (`integration-docs/scripts/build-docs-bundle.mjs`) packages only specs referenced in `docs.json`.
+- **Pass the OpenAPI secret lint check**: Every PR touching `api-reference/` or OpenAPI tooling must pass `python3 scripts/lint_openapi.py` and `python3 -m unittest tests/test_lint_openapi.py`.
+
 ## Commands
 
 Install or update the CLI first: `npm i -g mint@latest`. The site uses Mintlify theme v2, which older CLI versions don't support.
@@ -37,6 +45,7 @@ mint broken-links                          # broken links (run after any content
 mint validate                              # build validation
 python3 scripts/api_path_redirects.py --check
 python3 scripts/lint_openapi.py
+python3 -m unittest tests/test_lint_openapi.py
 (cd integration-docs && node scripts/build.mjs && node scripts/check.mjs \
   && node --test scripts/build-docs-bundle.test.mjs)
 MEILI_ENDPOINT=... MEILI_API_KEY=... MEILI_INDEX=... bash scripts/upload.sh   # Meilisearch upload for the AI Q&A bot
@@ -311,7 +320,7 @@ Best-practice cards → list:
 ## Pre-merge checklist
 
 - [ ] `mint broken-links` and `mint validate` pass.
-- [ ] `python3 scripts/api_path_redirects.py --check` and `python3 scripts/lint_openapi.py` pass.
+- [ ] `python3 scripts/api_path_redirects.py --check`, `python3 scripts/lint_openapi.py`, and `python3 -m unittest tests/test_lint_openapi.py` pass (no real webhook URLs, tokens, or API keys in specs or docs).
 - [ ] The integration-docs build/check/test pass when integration pages changed.
 - [ ] Headings and anchors diffed before/after: no section lost, and every `#anchor` link still resolves.
 - [ ] Renamed or removed pages have redirects in `docs.json`, and new pages are in the nav for both languages.

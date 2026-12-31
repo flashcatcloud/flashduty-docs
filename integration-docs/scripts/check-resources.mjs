@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 // so a broken one fails that build. Keep this list in sync with the console's offline packaging hosts.
 export const RESOURCE_HOSTS = new Set([
   'download.flashcat.cloud',
+  'download.flashduty.com',
   'docs-cdn.flashcat.cloud',
   'docs-cdn.flashduty.com',
   'fcpub-1301667576.cos.ap-nanjing.myqcloud.com',

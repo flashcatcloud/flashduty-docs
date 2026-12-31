@@ -83,7 +83,25 @@
 
   const escape = (s) => String(s || '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const marked = (s) => escape(s).split(PRE).join('<mark>').split(POST).join('</mark>');
-  const href = (h) => h.page + (h.anchor ? '#' + h.anchor : '');
+  // Allow only same-origin root-relative paths (reject schemes, protocol-relative
+  // URLs, backslashes, fragments, and control characters).
+  const safePage = (p) => {
+    if (typeof p !== 'string' || !/^\/(?![/\\])/.test(p)) return '';
+    if (/[\u0000-\u001f\u007f\\#]/.test(p)) return '';
+    try {
+      if (new URL(p, location.href).origin !== location.origin) return '';
+    } catch {
+      return '';
+    }
+    return p;
+  };
+  const safeAnchor = (a) => (typeof a === 'string' && a && !/[\u0000-\u001f\u007f]/.test(a) ? a : '');
+  const href = (h) => {
+    const page = safePage(h && h.page);
+    if (!page) return '';
+    const anchor = safeAnchor(h.anchor);
+    return page + (anchor ? '#' + encodeURIComponent(anchor) : '');
+  };
   const narrow = () => matchMedia('(max-width:640px)').matches;
 
   function build() {
@@ -159,15 +177,21 @@
   // Scroll to the heading once the target page has rendered it, and put the
   // #heading back in the address bar (Mintlify's navigate drops it).
   function reveal(hit, tries = 50) {
-    if (!hit.anchor) return;
-    const el = decodeURIComponent(location.pathname) === hit.page && document.getElementById(hit.anchor);
+    const page = safePage(hit && hit.page);
+    const anchor = safeAnchor(hit && hit.anchor);
+    if (!page || !anchor) return;
+    let currentPath = '';
+    try { currentPath = decodeURIComponent(location.pathname); } catch { return; }
+    const el = currentPath === page && document.getElementById(anchor);
     if (!el) {
-      if (tries > 0) setTimeout(() => reveal(hit, tries - 1), 100);
+      if (tries > 0) setTimeout(() => reveal({ page, anchor }, tries - 1), 100);
       return;
     }
     el.scrollIntoView();
-    if (decodeURIComponent(location.hash.slice(1)) !== hit.anchor) {
-      history.replaceState(history.state, '', '#' + encodeURIComponent(hit.anchor));
+    let currentHash = '';
+    try { currentHash = decodeURIComponent(location.hash.slice(1)); } catch { /* ignore malformed hash */ }
+    if (currentHash !== anchor) {
+      history.replaceState(history.state, '', '#' + encodeURIComponent(anchor));
     }
   }
 
@@ -175,19 +199,23 @@
   // window.mintlify.navigate, `mint dev` exposes the Next router; anything else
   // gets a plain page load.
   function go(hit) {
-    if (!hit) return;
+    const page = safePage(hit && hit.page);
+    if (!page) return;
+    const anchor = safeAnchor(hit.anchor);
+    const target = href({ page, anchor });
+    if (!target) return;
     close();
     const navigate = window.mintlify && window.mintlify.navigate;
     const router = window.next && window.next.router;
     if (typeof navigate === 'function') {
-      navigate(hit.page);
+      navigate(page);
     } else if (router && typeof router.push === 'function') {
       // scroll: false stops Next from scrolling to the top after we scroll to the heading.
-      router.push(href(hit), { scroll: !hit.anchor });
+      router.push(target, { scroll: !anchor });
     } else {
-      return location.assign(href(hit));
+      return location.assign(target);
     }
-    reveal(hit);
+    reveal({ page, anchor });
   }
 
   async function onKey(e) {
@@ -261,11 +289,18 @@
     }
     if (mine !== seq) return;
     shown = q;
-    render(data.hits || []);
+    render(Array.isArray(data.hits) ? data.hits : []);
   }
 
   function render(results) {
-    hits = results.map((h) => ({ ...h, heading_len: (h._formatted?.heading || '').replace(/[\u0001\u0002]/g, '').length }));
+    hits = results
+      .filter((h) => h && safePage(h.page))
+      .map((h) => ({
+        ...h,
+        page: safePage(h.page),
+        anchor: safeAnchor(h.anchor),
+        heading_len: (h._formatted?.heading || '').replace(/[\u0001\u0002]/g, '').length,
+      }));
     active = 0;
     if (!hits.length) return state(t().empty);
     const text = t();

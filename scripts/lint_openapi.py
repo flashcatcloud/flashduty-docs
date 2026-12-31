@@ -36,6 +36,12 @@ consolidated) and fails on:
                        name; the SDK, CLI and MCP server gate write calls on it
   access-mismatch      one method + path must carry the same access value in
                        every spec file (en/zh, per-module and consolidated)
+  live-secret-or-webhook  spec files must not contain real IM bot webhook URLs,
+                       verify tokens, Flashduty 32-35 char keys, or cloud/VCS
+                       credentials; use clearly synthetic placeholders instead
+  non-synthetic-example  example RUM application IDs/names and entity IDs must
+                       use clearly synthetic placeholders rather than real
+                       generated identifiers or internal product names
 
 Usage:
   python3 scripts/lint_openapi.py            # lint all spec files, exit 1 on violations
@@ -48,8 +54,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_GLOB = "api-reference/*.json"
-# the legacy hand-maintained Apifox export is exempt — it is read-only reference
-SPEC_EXCLUDE = ("openapi.legacy",)
 
 EPOCH_RE = re.compile(r"\b(unix|epoch|timestamp)\b|时间戳", re.I)
 EPOCH_NAME_RE = re.compile(r"^(ts|timestamp)$|_at$|_time$")
@@ -71,6 +75,344 @@ MAX_OP_DESCRIPTION = 220
 # field-name exemptions: order-by enums list sortable field names, whose
 # meaning lives on the referenced fields themselves
 ENUM_EXEMPT_NAMES = re.compile(r"^(orderby|order_by)$")
+
+PLACEHOLDER_WORD_RE = re.compile(
+    r"(example|placeholder|your[_-]|<your|dummy|fake|sample|test[_-]?token|"
+    r"changeme|replace[_-]?me|redacted|xxx+|\*{3,})",
+    re.I,
+)
+SEQUENTIAL_HEX_RE = re.compile(r"^(?:0123456789abcdef){2,}(?:\d{0,4})?$", re.I)
+ALL_ZERO_OR_REPEAT_UUID_RE = re.compile(
+    r"^(?:0{8}-0{4}-0{4}-0{4}-0{12}|"
+    r"([0-9a-f])\1{7}-\1{4}-\1{4}-\1{4}-\1{12}|"
+    r"11111111-2222-3333-4444-555555555555|"
+    r"12345678-1234-1234-1234-1234567890ab)$",
+    re.I,
+)
+
+# IM bot webhook URLs where the captured group is the secret token segment.
+WEBHOOK_URL_CHECKS = [
+    (
+        "Feishu/Lark bot webhook",
+        re.compile(
+            r"https?://open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/(?:v2/)?hook/([^\s\"'<>/?#]+)",
+            re.I,
+        ),
+    ),
+    (
+        "DingTalk bot webhook",
+        re.compile(
+            r"https?://oapi\.dingtalk\.com/robot/send\?[^\s\"'<>]*\baccess_token=([^\s\"'<>&#]+)",
+            re.I,
+        ),
+    ),
+    (
+        "WeCom bot webhook",
+        re.compile(
+            r"https?://qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?[^\s\"'<>]*\bkey=([^\s\"'<>&#]+)",
+            re.I,
+        ),
+    ),
+    (
+        "Zoom incoming webhook",
+        re.compile(
+            r"https?://integrations\.zoom\.us/chat/webhooks/incomingwebhook/([^\s\"'<>/?#]+)",
+            re.I,
+        ),
+    ),
+    (
+        "Teams incoming webhook",
+        re.compile(
+            r"https?://[^\s\"'<>]*webhook\.office\.com/webhookb2/([^\s\"'<>]+)",
+            re.I,
+        ),
+    ),
+    (
+        "Discord webhook",
+        re.compile(
+            r"https?://(?:discord\.com|discordapp\.com)/api/webhooks/\d+/([^\s\"'<>/?#]+)",
+            re.I,
+        ),
+    ),
+    (
+        "Telegram bot token",
+        re.compile(
+            r"https?://api\.telegram\.org/bot(\d+:[A-Za-z0-9_-]{20,})",
+            re.I,
+        ),
+    ),
+]
+SLACK_WEBHOOK_RE = re.compile(
+    r"https?://hooks\.slack\.com/services/([A-Z0-9]+)/([A-Z0-9]+)/([A-Za-z0-9]+)"
+)
+FLASHDUTY_KEY_QUERY_RE = re.compile(
+    r"\b(?:app_key|integration_key|client_token)=([0-9a-f]{32,35})\b",
+    re.I,
+)
+FLASHDUTY_HEX_KEY_RE = re.compile(r"^[0-9a-f]{32,35}$", re.I)
+CREDENTIAL_FIELD_NAMES = {
+    "app_key",
+    "integration_key",
+    "client_token",
+    "api_key",
+    "access_token",
+    "webhook_secret",
+    "sign_secret",
+}
+CREDENTIAL_FIELD_SUFFIXES = ("_app_key", "_integration_key", "_client_token")
+IM_BOT_TYPES = {"feishu", "lark", "wecom", "dingtalk", "zoom", "slack"}
+CLOUD_OR_VCS_SECRET_CHECKS = [
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("Alibaba Cloud access key", re.compile(r"\bLTAI[0-9A-Za-z]{12,}\b")),
+    ("GitHub token", re.compile(r"\bgh[pousr]_[0-9A-Za-z]{20,}\b")),
+    ("private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+]
+SHORT_UUID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
+INTERNAL_APP_NAME_RE = re.compile(r"\b(?:flashcat|flashduty)\b", re.I)
+SYNTHETIC_INT_ID_RE = re.compile(
+    r"^(?:[1-9]0{5,}\d{1,4}|(\d)\1{11,}|1234567890\d*)$"
+)
+ENTITY_ID_FIELDS = {
+    "account_id",
+    "added_assignee_ids",
+    "already_linked_person_ids",
+    "assignee_id",
+    "assignee_ids",
+    "author_ids",
+    "change_id",
+    "channel_id",
+    "channel_ids",
+    "closer_id",
+    "converted_by",
+    "create_by",
+    "created_by",
+    "creator_id",
+    "data_source_id",
+    "group_id",
+    "integration_id",
+    "integration_ids",
+    "member_id",
+    "member_ids",
+    "new_linked_person_ids",
+    "no_contact_person_ids",
+    "page_id",
+    "person_id",
+    "person_ids",
+    "responder_id",
+    "responder_ids",
+    "schedule_id",
+    "schedule_ids",
+    "scope_id",
+    "shared_by",
+    "target_page_id",
+    "team_id",
+    "team_ids",
+    "unmatched_person_ids",
+    "update_by",
+    "updated_by",
+}
+
+
+def is_real_looking_short_uuid(value: str) -> bool:
+    """Return True when value looks like a generated 22-char base62 short UUID."""
+    s = value.strip()
+    if not SHORT_UUID_RE.match(s) or is_placeholder_secret(s):
+        return False
+    return (
+        any(c.islower() for c in s)
+        and any(c.isupper() for c in s)
+        and any(c.isdigit() for c in s)
+    )
+
+
+def is_placeholder_int_id(value: int) -> bool:
+    """Return True when a numeric entity ID is small or clearly synthetic."""
+    if value < 100_000_000_000:
+        return True
+    return bool(SYNTHETIC_INT_ID_RE.match(str(value)))
+
+
+def is_placeholder_secret(value: str) -> bool:
+    """Return True when a credential-like string is clearly synthetic."""
+    s = value.strip()
+    if not s:
+        return True
+    if PLACEHOLDER_WORD_RE.search(s):
+        return True
+    if ALL_ZERO_OR_REPEAT_UUID_RE.match(s):
+        return True
+    if SEQUENTIAL_HEX_RE.match(s):
+        return True
+    alnum = re.sub(r"[^0-9A-Za-z]", "", s)
+    if alnum and len(set(alnum.lower())) <= 1:
+        return True
+    return False
+
+
+def _is_placeholder_slack_webhook(team_id: str, bot_id: str, secret: str) -> bool:
+    if is_placeholder_secret(secret):
+        return True
+    # Slack's official docs example uses T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX.
+    return bool(re.fullmatch(r"T0+", team_id) and re.fullmatch(r"B0+", bot_id))
+
+
+def _check_string_for_secrets(text: str, file: str, where: str, rep):
+    for label, rx in WEBHOOK_URL_CHECKS:
+        for m in rx.finditer(text):
+            if not is_placeholder_secret(m.group(1)):
+                rep.add(
+                    file,
+                    "live-secret-or-webhook",
+                    where,
+                    f"contains real-looking {label} URL; use a synthetic placeholder",
+                )
+    for m in SLACK_WEBHOOK_RE.finditer(text):
+        if not _is_placeholder_slack_webhook(m.group(1), m.group(2), m.group(3)):
+            rep.add(
+                file,
+                "live-secret-or-webhook",
+                where,
+                "contains real-looking Slack webhook URL; use a synthetic placeholder",
+            )
+    for m in FLASHDUTY_KEY_QUERY_RE.finditer(text):
+        if not is_placeholder_secret(m.group(1)):
+            rep.add(
+                file,
+                "live-secret-or-webhook",
+                where,
+                "contains real-looking 32-35 char Flashduty key in URL query; use a synthetic placeholder",
+            )
+    for label, rx in CLOUD_OR_VCS_SECRET_CHECKS:
+        if rx.search(text):
+            rep.add(
+                file,
+                "live-secret-or-webhook",
+                where,
+                f"contains real-looking {label}; use a synthetic placeholder",
+            )
+
+
+def lint_secrets(node, file, rep, where="$"):
+    """Walk the entire OpenAPI JSON tree and reject live webhooks or secrets."""
+    if isinstance(node, dict):
+        # Catch bare IM bot tokens inside {"type": "feishu", "settings": {"token": "..."}}
+        bot_type = node.get("type")
+        settings = node.get("settings")
+        if (
+            isinstance(bot_type, str)
+            and bot_type.lower() in IM_BOT_TYPES
+            and isinstance(settings, dict)
+        ):
+            tok = settings.get("token")
+            if isinstance(tok, str) and tok.strip() and not tok.startswith("http"):
+                if not is_placeholder_secret(tok):
+                    rep.add(
+                        file,
+                        "live-secret-or-webhook",
+                        f"{where}.settings.token",
+                        f"contains real-looking {bot_type} bot token; use a synthetic placeholder",
+                    )
+
+        # Catch real-looking short-UUID IDs nested under {"application": {"id": "..."}}
+        app_obj = node.get("application")
+        if isinstance(app_obj, dict):
+            app_id = app_obj.get("id")
+            if isinstance(app_id, str) and is_real_looking_short_uuid(app_id):
+                rep.add(
+                    file,
+                    "non-synthetic-example",
+                    f"{where}.application.id",
+                    "contains real-looking RUM application ID; use a synthetic placeholder such as 'example-app-id-001'",
+                )
+
+        for k, v in node.items():
+            child_where = f"{where}.{k}"
+            kl = k.lower()
+            if isinstance(v, str):
+                _check_string_for_secrets(v, file, child_where, rep)
+                if kl == "verify_token" and not is_placeholder_secret(v):
+                    rep.add(
+                        file,
+                        "live-secret-or-webhook",
+                        child_where,
+                        "contains real-looking verify_token; use a synthetic placeholder",
+                    )
+                elif (
+                    kl in CREDENTIAL_FIELD_NAMES
+                    or kl.endswith(CREDENTIAL_FIELD_SUFFIXES)
+                ):
+                    if FLASHDUTY_HEX_KEY_RE.match(v.strip()) and not is_placeholder_secret(v):
+                        rep.add(
+                            file,
+                            "live-secret-or-webhook",
+                            child_where,
+                            f"contains real-looking 32-35 char key in {k!r}; use a synthetic placeholder",
+                        )
+                elif kl == "application_id" and is_real_looking_short_uuid(v):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        "contains real-looking RUM application ID; use a synthetic placeholder such as 'example-app-id-001'",
+                    )
+                elif kl == "application_name" and INTERNAL_APP_NAME_RE.search(v):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        "contains internal product/brand name in application_name; use a generic placeholder such as 'my-web-app'",
+                    )
+                elif kl in ENTITY_ID_FIELDS and v.strip().isdigit() and not is_placeholder_int_id(int(v.strip())):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                    )
+            elif isinstance(v, int) and not isinstance(v, bool):
+                if kl in ENTITY_ID_FIELDS and not is_placeholder_int_id(v):
+                    rep.add(
+                        file,
+                        "non-synthetic-example",
+                        child_where,
+                        f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                    )
+            elif isinstance(v, list):
+                if kl == "application_ids":
+                    for i, item in enumerate(v):
+                        if isinstance(item, str) and is_real_looking_short_uuid(item):
+                            rep.add(
+                                file,
+                                "non-synthetic-example",
+                                f"{child_where}[{i}]",
+                                "contains real-looking RUM application ID; use a synthetic placeholder such as 'example-app-id-001'",
+                            )
+                elif kl in ENTITY_ID_FIELDS:
+                    for i, item in enumerate(v):
+                        if isinstance(item, int) and not isinstance(item, bool) and not is_placeholder_int_id(item):
+                            rep.add(
+                                file,
+                                "non-synthetic-example",
+                                f"{child_where}[{i}]",
+                                f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                            )
+                        elif isinstance(item, str) and item.strip().isdigit() and not is_placeholder_int_id(int(item.strip())):
+                            rep.add(
+                                file,
+                                "non-synthetic-example",
+                                f"{child_where}[{i}]",
+                                f"contains non-synthetic numeric ID in {k!r}; use a synthetic placeholder such as 1000000000001",
+                            )
+                lint_secrets(v, file, rep, child_where)
+            elif isinstance(v, dict):
+                lint_secrets(v, file, rep, child_where)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            child_where = f"{where}[{i}]"
+            if isinstance(v, str):
+                _check_string_for_secrets(v, file, child_where, rep)
+            elif isinstance(v, (dict, list)):
+                lint_secrets(v, file, rep, child_where)
 
 
 def enum_is_well_known(values) -> bool:
@@ -282,8 +624,9 @@ def lint_refs(spec, node, file, rep, where="$"):
 
 
 def lint_file(path, rep, access_seen):
-    spec = json.load(open(path))
+    spec = json.load(open(path, encoding="utf-8"))
     file = path.name
+    lint_secrets(spec, file, rep)
     lint_refs(spec, spec, file, rep)
     for name, schema in spec.get("components", {}).get("schemas", {}).items():
         walk_properties(schema, f"schema:{name}", file, rep, set())
@@ -291,8 +634,7 @@ def lint_file(path, rep, access_seen):
 
 
 def main():
-    files = [f for f in sorted(ROOT.glob(SPEC_GLOB))
-             if not any(x in f.name for x in SPEC_EXCLUDE)]
+    files = sorted(ROOT.glob(SPEC_GLOB))
     if not files:
         print(f"no spec files matched {SPEC_GLOB} under {ROOT}", file=sys.stderr)
         return 2
